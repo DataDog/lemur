@@ -723,7 +723,9 @@ def test_renewal_continues_past_destination_failure(
         plugin_name="aws-acm-destination", options=options
     )
     other_destination = DestinationFactory(options=[])
-    unattempted_destination = DestinationFactory(options=[])
+    unattempted_destination = DestinationFactory(
+        plugin_name="later-destination", options=[]
+    )
     session.commit()
     old_id, authority_id = old.id, authority.id
     destinations = [acm_destination, other_destination, unattempted_destination]
@@ -731,6 +733,9 @@ def test_renewal_continues_past_destination_failure(
     inventory = [{"arn": "arn:stable", "body": old_body}]
     client = mock.Mock()
     other_plugin = mock.Mock(requires_key=True)
+    # A healthy plugin after the failing one: proves delivery continues
+    # past a failure instead of aborting the rest.
+    later_plugin = mock.Mock(requires_key=True)
     pending = None
     real_commit = database.commit
 
@@ -785,6 +790,8 @@ def test_renewal_continues_past_destination_failure(
             side_effect=lambda name: (
                 ACMDestinationPlugin()
                 if name == "aws-acm-destination"
+                else later_plugin
+                if name == "later-destination"
                 else other_plugin
             ),
         ),
