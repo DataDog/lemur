@@ -6,6 +6,7 @@ from sqlalchemy.orm import joinedload, load_only, selectinload
 from sqlalchemy.sql.expression import false
 
 from lemur.certificates.models import Certificate
+from lemur.destinations.models import Destination
 from lemur.extensions import metrics
 from lemur.models import EndpointsCertificates
 
@@ -60,6 +61,17 @@ def expiring_without_replacement(certificate, now):
     )
 
 
+def replacement_missing_destinations(certificate, now):
+    if not certificate.replaces or certificate.replaced:
+        return False
+    destinations = {destination.id for destination in certificate.destinations}
+    return any(
+        destination.id not in destinations
+        for predecessor in certificate.replaces
+        for destination in predecessor.destinations
+    )
+
+
 # Function names are the stable metric reason values; each predicate runs independently.
 HEALTH_CHECKS = (
     rotation_enabled_without_authority,
@@ -70,6 +82,7 @@ HEALTH_CHECKS = (
     autorotation_disabled_near_expiry,
     multiple_replacements,
     expiring_without_replacement,
+    replacement_missing_destinations,
 )
 
 
@@ -88,6 +101,9 @@ def get_certificates_for_health_check(now):
             ),
             joinedload(Certificate.rotation_policy),
             selectinload(Certificate.replaced).load_only(Certificate.id),
+            selectinload(Certificate.destinations).load_only(Destination.id),
+            selectinload(Certificate.replaces).load_only(Certificate.id)
+            .selectinload(Certificate.destinations).load_only(Destination.id),
             selectinload(Certificate.endpoints_assoc).joinedload(EndpointsCertificates.endpoint),
         )
         .yield_per(500)
