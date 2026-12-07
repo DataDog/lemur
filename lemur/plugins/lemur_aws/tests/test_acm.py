@@ -831,7 +831,7 @@ def test_acm_renewal_survives_delivery_failure(
         assert saved.authority_id == authority_id
         assert [certificate.id for certificate in saved.replaces] == [old_id]
         assert f"certificate ID {saved.id}" in str(error.value)
-        assert "Delivery will not be retried automatically" in str(error.value)
+        assert "next scheduled certificate_reissue run" in str(error.value)
         expected_ids = (
             destination_ids[1:] if failure == "later_destination" else destination_ids
         )

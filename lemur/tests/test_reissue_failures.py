@@ -15,6 +15,7 @@ def test_request_reissue_reports_outcome(app, fails):
         patch.object(cli, "get_certificate_primitives", return_value={}),
         patch.object(cli, "print_certificate_details"),
         patch.object(cli, "capture_exception"),
+        patch.object(cli.database, "rollback") as rollback,
         patch.object(cli, "reissue_certificate") as reissue,
         patch.object(cli.metrics, "send") as metric,
     ):
@@ -22,6 +23,7 @@ def test_request_reissue_reports_outcome(app, fails):
         if fails:
             reissue.side_effect = ValueError("No ACM ARN matches")
         assert cli.request_reissue(certificate, False, True) is (not fails)
+        assert rollback.call_count == int(fails)
         metric.assert_called_once_with(
             "certificate_reissue",
             "counter",
@@ -39,6 +41,8 @@ def test_reissue_finishes_batch_before_reporting_failure(app, outcomes):
     with (
         patch.object(cli, "validate_certificate", return_value=None),
         patch.object(cli, "get_all_pending_reissue", return_value=certificates),
+        patch.object(cli, "retry_pending_renewal_uploads", return_value=0),
+        patch.object(cli.identity_changed, "send"),
         patch.object(cli, "request_reissue", side_effect=outcomes) as request,
         patch.object(cli.metrics, "send") as metric,
     ):
@@ -75,6 +79,8 @@ def test_named_reissue_failure_propagates(app):
 def test_reissue_selection_failure_propagates(app):
     with (
         patch.object(cli, "validate_certificate", return_value=None),
+        patch.object(cli, "retry_pending_renewal_uploads", return_value=0),
+        patch.object(cli.identity_changed, "send"),
         patch.object(
             cli, "get_all_pending_reissue", side_effect=ValueError("query failed")
         ),

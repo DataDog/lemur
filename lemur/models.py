@@ -32,6 +32,22 @@ certificate_destination_associations = db.Table(
     ),
 )
 
+certificate_pending_destination_associations = db.Table(
+    "certificate_pending_destination_associations",
+    Column(
+        "certificate_id",
+        Integer,
+        ForeignKey("certificates.id", ondelete="cascade"),
+        primary_key=True,
+    ),
+    Column(
+        "destination_id",
+        Integer,
+        ForeignKey("destinations.id", ondelete="cascade"),
+        primary_key=True,
+    ),
+)
+
 Index(
     "certificate_destination_associations_ix",
     certificate_destination_associations.c.destination_id,

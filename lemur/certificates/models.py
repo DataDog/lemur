@@ -44,6 +44,7 @@ from lemur.extensions import metrics
 from lemur.models import (
     certificate_source_associations,
     certificate_destination_associations,
+    certificate_pending_destination_associations,
     certificate_notification_associations,
     certificate_replacement_associations,
     roles_certificates,
@@ -168,6 +169,9 @@ class Certificate(db.Model):
         secondary=certificate_destination_associations,
         backref="certificate",
     )
+    pending_destinations = relationship(
+        "Destination", secondary=certificate_pending_destination_associations
+    )
     sources = relationship(
         "Source", secondary=certificate_source_associations, backref="certificate"
     )
@@ -228,6 +232,7 @@ class Certificate(db.Model):
         self.notifications = kwargs.get("notifications", [])
         self.description = kwargs.get("description")
         self.roles = list(set(kwargs.get("roles", [])))
+        self.pending_destinations = kwargs.get("pending_destinations", [])
         self.replaces = kwargs.get("replaces", [])
         self.rotation = kwargs.get("rotation")
         self.rotation_policy = kwargs.get("rotation_policy") or RotationPolicy.query.filter_by(name="default").first()
@@ -541,11 +546,12 @@ def update_destinations(target, value, initiator):
 @event.listens_for(Certificate.replaces, "append")
 def update_replacement(target, value, initiator):
     """
-    When a certificate is marked as 'replaced' we should not notify.
+    Keep predecessor notifications until the replacement's deliveries complete.
 
     :param target:
     :param value:
     :param initiator:
     :return:
     """
-    value.notify = False
+    if not target.pending_destinations:
+        value.notify = False
