@@ -693,9 +693,10 @@ def test_only_acm_source_includes_replaced_certificates(app, plugin_name):
 
 
 @pytest.mark.parametrize("entry_point", ["create", "upload", "acme"])
-@pytest.mark.parametrize("failure", ["later_destination", "commit_after_acm"])
+@pytest.mark.parametrize("failure", ["later_destination", "commit_after_upload"])
+@pytest.mark.parametrize("include_acm", [True, False], ids=["acm", "non_acm"])
 def test_renewal_continues_past_destination_failure(
-    app, session, authority, renewal_certificates, entry_point, failure
+    app, session, authority, renewal_certificates, entry_point, failure, include_acm
 ):
     from lemur import database
     from lemur.certificates import service
@@ -719,27 +720,31 @@ def test_renewal_continues_past_destination_failure(
     RoleFactory(name=user.email)
     old = CertificateFactory(body=old_body, chain=None, authority=authority, user=user)
     options = deepcopy(ACMDestinationPlugin.options)
-    acm_destination = DestinationFactory(
-        plugin_name="aws-acm-destination", options=options
+    first_destination = DestinationFactory(
+        plugin_name="aws-acm-destination" if include_acm else "first-destination",
+        options=options if include_acm else [],
     )
     other_destination = DestinationFactory(options=[])
-    unattempted_destination = DestinationFactory(
+    later_destination = DestinationFactory(
         plugin_name="later-destination", options=[]
     )
     session.commit()
     old_id, authority_id = old.id, authority.id
-    destinations = [acm_destination, other_destination, unattempted_destination]
+    destinations = [first_destination, other_destination, later_destination]
     destination_ids = [destination.id for destination in destinations]
     inventory = [{"arn": "arn:stable", "body": old_body}]
     client = mock.Mock()
+    first_plugin = mock.Mock(requires_key=True)
     other_plugin = mock.Mock(requires_key=True)
     # A healthy plugin after the failing one: proves delivery continues
     # past a failure instead of aborting the rest.
     later_plugin = mock.Mock(requires_key=True)
     pending = None
     real_commit = database.commit
+    first_uploaded = False
+    commit_failure_injected = False
 
-    def accept_import(**kwargs):
+    def assert_certificate_saved():
         # Use a separate connection to prove persistence, not just an ORM flush.
         from sqlalchemy import select
 
@@ -748,14 +753,28 @@ def test_renewal_continues_past_destination_failure(
                 select([Certificate.id]).where(Certificate.body == new_body)
             ).scalar()
         assert saved is not None
+
+    def accept_import(**kwargs):
+        nonlocal first_uploaded
+        assert_certificate_saved()
         inventory[0]["body"] = kwargs["Certificate"].decode()
+        first_uploaded = True
         return {"CertificateArn": "arn:stable"}
 
     def fail_commit_after_upload():
-        if failure == "commit_after_acm" and inventory[0]["body"] == new_body:
+        nonlocal commit_failure_injected
+        if failure == "commit_after_upload" and first_uploaded and not commit_failure_injected:
+            # Fail only this delivery's commit, not every later ACME bookkeeping commit.
+            commit_failure_injected = True
             raise RuntimeError("simulated database failure")
         real_commit()
 
+    def accept_first_upload(*args, **kwargs):
+        nonlocal first_uploaded
+        assert_certificate_saved()
+        first_uploaded = True
+
+    first_plugin.upload.side_effect = accept_first_upload
     client.import_certificate.side_effect = accept_import
     if failure == "later_destination":
         other_plugin.upload.side_effect = RuntimeError("simulated destination failure")
@@ -790,6 +809,8 @@ def test_renewal_continues_past_destination_failure(
             side_effect=lambda name: (
                 ACMDestinationPlugin()
                 if name == "aws-acm-destination"
+                else first_plugin
+                if name == "first-destination"
                 else later_plugin
                 if name == "later-destination"
                 else other_plugin
@@ -816,7 +837,7 @@ def test_renewal_continues_past_destination_failure(
                 service,
                 "mint",
                 return_value=(new_body, SAN_CERT_KEY, None, "issued-order", None),
-            ),
+            ) as mint,
         ):
             if entry_point == "acme":
                 pending_service.create_certificate(
@@ -827,7 +848,12 @@ def test_renewal_continues_past_destination_failure(
             else:
                 getattr(service, entry_point)(**data)
 
-        assert client.import_certificate.call_count == 1
+        assert client.import_certificate.call_count == int(include_acm)
+        assert first_plugin.upload.call_count == int(not include_acm)
+        assert first_uploaded
+        assert commit_failure_injected == (failure == "commit_after_upload")
+        other_plugin.upload.assert_called_once()
+        later_plugin.upload.assert_called_once()
         session.expire_all()
         saved = Certificate.query.filter_by(body=new_body).one()
         assert saved.private_key == SAN_CERT_KEY.strip()
@@ -843,8 +869,10 @@ def test_renewal_continues_past_destination_failure(
             ]
             expected_ids = [destination_ids[1]]
         else:
-            assert [destination.id for destination in saved.destinations] == []
-            expected_ids = destination_ids
+            assert {destination.id for destination in saved.destinations} == {
+                destination_ids[1], destination_ids[2],
+            }
+            expected_ids = [destination_ids[0]]
         if pending is not None:
             assert pending.resolved
             assert pending.resolved_cert_id == saved.id
@@ -861,5 +889,7 @@ def test_renewal_continues_past_destination_failure(
             destination_ids
         )
         assert Certificate.query.filter_by(body=new_body).count() == 1
-        assert inventory[0]["body"] == new_body
-        client.import_certificate.assert_called_once()
+        assert inventory[0]["body"] == (new_body if include_acm else old_body)
+        assert client.import_certificate.call_count == int(include_acm)
+        later_plugin.upload.assert_called_once()
+        assert mint.call_count == int(entry_point == "create")
