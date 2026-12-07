@@ -24,6 +24,7 @@ from lemur.certificates.models import Certificate
 from lemur.certificates.schemas import CertificateOutputSchema
 from lemur.certificates.service import (
     reissue_certificate,
+    retry_pending_renewal_uploads,
     get_certificate_primitives,
     get_all_pending_reissue,
     get_by_name,
@@ -228,6 +229,7 @@ def request_reissue(certificate, notify, commit):
         status = SUCCESS_METRIC_STATUS
 
     except Exception as e:
+        database.rollback()
         capture_exception(extra={"certificate_name": str(certificate.name)})
         current_app.logger.exception(
             f"Error reissuing certificate: {certificate.name}", exc_info=True
@@ -485,6 +487,9 @@ def reissue(old_certificate_name, notify, commit):
 
         failed = 0
         if not old_cert:
+            if commit:
+                identity_changed.send(current_app._get_current_object(), identity=Identity(1))
+                failed += retry_pending_renewal_uploads()
             for certificate in get_all_pending_reissue():
                 if not request_reissue(certificate, notify, commit):
                     failed += 1
@@ -496,6 +501,7 @@ def reissue(old_certificate_name, notify, commit):
             status = SUCCESS_METRIC_STATUS
             print("[+] Done!")
     except Exception as e:
+        database.rollback()
         capture_exception()
         current_app.logger.exception(
             "Certificate reissuance failed (requested certificate=%s, commit=%s)",

@@ -383,6 +383,7 @@ class CertificateOutputSchema(LemurOutputSchema):
     # associated objects
     domains = fields.Nested(DomainNestedOutputSchema, many=True)
     destinations = fields.Nested(DestinationNestedOutputSchema, many=True)
+    pending_destinations = fields.Nested(DestinationNestedOutputSchema, many=True)
     sources = fields.Nested(SourceNestedOutputSchema, many=True)
     notifications = fields.Nested(NotificationNestedOutputSchema, many=True)
     replaces = fields.Nested(CertificateNestedOutputSchema, many=True)

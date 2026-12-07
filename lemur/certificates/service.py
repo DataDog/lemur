@@ -281,6 +281,7 @@ def get_all_pending_reissue():
     pending = (
         Certificate.query.filter(Certificate.rotation == true())
         .filter(not_(Certificate.replaced.any()))
+        .filter(not_(Certificate.pending_destinations.any()))
         .filter(not_(Certificate.pending_cert.any(PendingCertificate.resolved == false())))
         .filter(Certificate.in_rotation_window == true())
         .all()
@@ -298,6 +299,7 @@ def include_grouped_certificates(pending):
     peers = (
         Certificate.query.filter(Certificate.rotation == true())
         .filter(not_(Certificate.replaced.any()))
+        .filter(not_(Certificate.pending_destinations.any()))
         .filter(not_(Certificate.pending_cert.any(PendingCertificate.resolved == false())))
         .filter(Certificate.description.contains("[rotation-group:"))
     )
@@ -517,49 +519,77 @@ def import_certificate(**kwargs):
     return upload(**kwargs)
 
 
-def defer_acm_renewal_destinations(data):
-    """Keep live ACM updates out of certificate construction until it is committed."""
-    destinations = data.get("destinations", [])
-    if (
-        data.get("body")
-        and data.get("replaces")
-        and any(
-            destination.plugin_name == "aws-acm-destination"
-            for destination in destinations
-        )
-    ):
-        return list(data.pop("destinations"))
+def defer_renewal_destinations(data):
+    """Save issued material and every intended target before any renewal upload."""
+    if data.get("body") and data.get("replaces") and data.get("destinations"):
+        destinations = list(data.pop("destinations"))
+        data["pending_destinations"] = destinations
+        return destinations
     return []
 
 
-def upload_saved_renewal(cert, destinations):
-    """Commit successful deliveries individually; leave failures for manual retry."""
+def upload_saved_renewal(cert, destinations=None):
+    """Move pending targets to delivered targets, keeping failures for the next run."""
+    if destinations is None:
+        destinations = list(cert.pending_destinations)
     if not destinations:
         return
     cert_id = cert.id
     # Cache these before a rollback expires the ORM objects.
     destination_details = [(dest.id, dest.label) for dest in destinations]
+    failures = []
     for index, destination in enumerate(destinations):
         try:
-            cert.destinations.append(destination)
+            if destination not in cert.destinations:
+                cert.destinations.append(destination)
+            if destination in cert.pending_destinations:
+                cert.pending_destinations.remove(destination)
+            if not cert.pending_destinations:
+                for predecessor in cert.replaces:
+                    predecessor.notify = False
             database.commit()
         except Exception as error:
             database.rollback()
-            remaining = ", ".join(
-                f"{label} (ID {dest_id})"
-                for dest_id, label in destination_details[index:]
+            failures.append((destination_details[index], error))
+            current_app.logger.exception(
+                "Renewal certificate ID %s: upload to %s (ID %s) failed; "
+                "the target remains pending",
+                cert_id,
+                destination_details[index][1],
+                destination_details[index][0],
             )
-            message = (
-                f"Renewal certificate ID {cert_id} was saved, but destination delivery "
-                f"failed at {destination_details[index][1]} "
-                f"(ID {destination_details[index][0]}). "
-                f"Retry by attaching these failed or unattempted destinations to the "
-                f"saved certificate: {remaining}. Do not reissue another certificate. "
-                "A remote upload may already have succeeded; retry using this same "
-                "certificate. Delivery will not be retried automatically."
+    if failures:
+        remaining = ", ".join(f"{label} (ID {dest_id})" for (dest_id, label), _ in failures)
+        raise RuntimeError(
+            f"Renewal certificate ID {cert_id} was saved, but delivery failed: {remaining}. "
+            "Do not reissue another certificate. With autorotation enabled, pending "
+            "deliveries use this certificate on the next scheduled certificate_reissue run. "
+            "A remote upload may already have succeeded."
+        ) from failures[0][1]
+
+
+def retry_pending_renewal_uploads():
+    """Retry saved renewals without contacting an issuer or replaying successes."""
+    certificates = (
+        Certificate.query.filter(Certificate.pending_destinations.any())
+        .filter(Certificate.rotation == true())
+        .filter(Certificate.deleted == false())
+        .filter(Certificate.revoked == false())
+        .filter(Certificate.not_after > arrow.utcnow())
+        .filter(not_(Certificate.replaced.any()))
+        .all()
+    )
+    failed = 0
+    for certificate in certificates:
+        try:
+            upload_saved_renewal(certificate)
+        except Exception:
+            database.rollback()
+            failed += 1
+            current_app.logger.exception(
+                "Pending renewal delivery failed for certificate ID %s", certificate.id
             )
-            current_app.logger.exception(message)
-            raise RuntimeError(message) from error
+    return failed
 
 
 def upload(**kwargs):
@@ -572,7 +602,7 @@ def upload(**kwargs):
         kwargs["roles"] = []
     kwargs["roles"] += [role for role in roles if role not in kwargs["roles"]]
 
-    deferred_destinations = defer_acm_renewal_destinations(kwargs)
+    deferred_destinations = defer_renewal_destinations(kwargs)
     cert = Certificate(**kwargs)
     cert.authority = kwargs.get("authority")
     cert = database.create(cert)
@@ -652,7 +682,7 @@ def create(**kwargs):
     else:
         kwargs["roles"] = roles
 
-    deferred_destinations = defer_acm_renewal_destinations(kwargs)
+    deferred_destinations = defer_renewal_destinations(kwargs)
     if cert_body:
         cert = Certificate(**kwargs)
         kwargs["creator"].certificates.append(cert)
@@ -1064,6 +1094,8 @@ def get_certificate_primitives(certificate):
     # Drop the CSR before loading so its SAN list does not overwrite
     # the issued certificate's SANs during renewal.
     serialized.pop("csr", None)
+    # Delivery progress is not part of a new issuance request.
+    serialized.pop("pendingDestinations", None)
     ser = CertificateInputSchema().load(serialized)
     assert not ser.errors, "Error re-serializing certificate: %s" % ser.errors
     data = ser.data
