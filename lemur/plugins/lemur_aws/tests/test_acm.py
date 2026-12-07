@@ -834,8 +834,8 @@ def test_renewal_continues_past_destination_failure(
         assert saved.authority_id == authority_id
         assert [certificate.id for certificate in saved.replaces] == [old_id]
         # A failed delivery no longer aborts the ones after it. The failing
-        # destination is left unattached so a later source sync re-adds it,
-        # which is the only path that retries the upload.
+        # destination stays unattached and can be retried by manually
+        # reattaching this saved certificate.
         if failure == "later_destination":
             assert [destination.id for destination in saved.destinations] == [
                 destination_ids[0],

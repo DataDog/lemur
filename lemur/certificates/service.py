@@ -533,11 +533,11 @@ def upload_saved_renewal(cert, destinations):
     """Attach and deliver each destination independently.
 
     A destination whose upload fails is left unattached rather than recorded as
-    delivered, because the upload only runs on append: a destination that stays
-    attached is skipped by sync_update_destination and would never be retried,
-    while an unattached one is re-added, and so re-uploaded, on the next source
-    sync. Failures are logged and counted; they do not stop the remaining
-    destinations and do not abort the certificate.
+    delivered. Retry delivery by manually reattaching the saved certificate to
+    the failed destination. Source sync inventories deployed certificates and
+    cannot reliably retry a replacement that was never uploaded. Failures are
+    logged and counted; they do not stop the remaining destinations and do not
+    abort the certificate.
     """
     if not destinations:
         return []
@@ -556,9 +556,9 @@ def upload_saved_renewal(cert, destinations):
             current_app.logger.exception(
                 f"Certificate ID {cert_id} was saved, but delivery to destination "
                 f"{dest_label} (ID {dest_id}) failed, so it was left unattached: {error}. "
-                "Remaining destinations are still being attempted. A matching source "
-                "sync will retry it; a destination with no matching source needs a "
-                "manual re-attach."
+                "Remaining destinations are still being attempted. Retry delivery by "
+                "manually reattaching this saved certificate to the failed destination; "
+                "do not reissue it. Source sync is not a delivery retry."
             )
     if failed:
         metrics.send(
