@@ -694,7 +694,7 @@ def test_only_acm_source_includes_replaced_certificates(app, plugin_name):
 
 @pytest.mark.parametrize("entry_point", ["create", "upload", "acme"])
 @pytest.mark.parametrize("failure", ["later_destination", "commit_after_acm"])
-def test_acm_renewal_survives_delivery_failure(
+def test_renewal_continues_past_destination_failure(
     app, session, authority, renewal_certificates, entry_point, failure
 ):
     from lemur import database
@@ -810,9 +810,6 @@ def test_acm_renewal_survives_delivery_failure(
                 "mint",
                 return_value=(new_body, SAN_CERT_KEY, None, "issued-order", None),
             ),
-            pytest.raises(
-                RuntimeError, match="Do not reissue another certificate"
-            ) as error,
         ):
             if entry_point == "acme":
                 pending_service.create_certificate(
@@ -823,23 +820,24 @@ def test_acm_renewal_survives_delivery_failure(
             else:
                 getattr(service, entry_point)(**data)
 
-        assert client.import_certificate.call_count == 1, repr(error.value.__cause__)
-        assert "simulated" in str(error.value.__cause__), repr(error.value.__cause__)
+        assert client.import_certificate.call_count == 1
         session.expire_all()
         saved = Certificate.query.filter_by(body=new_body).one()
         assert saved.private_key == SAN_CERT_KEY.strip()
         assert saved.authority_id == authority_id
         assert [certificate.id for certificate in saved.replaces] == [old_id]
-        assert f"certificate ID {saved.id}" in str(error.value)
-        assert "Delivery will not be retried automatically" in str(error.value)
-        expected_ids = (
-            destination_ids[1:] if failure == "later_destination" else destination_ids
-        )
-        for destination_id in expected_ids:
-            assert f"ID {destination_id}" in str(error.value)
-        assert [destination.id for destination in saved.destinations] == (
-            [destination_ids[0]] if failure == "later_destination" else []
-        )
+        # A failed delivery no longer aborts the ones after it. The failing
+        # destination is left unattached so a later source sync re-adds it,
+        # which is the only path that retries the upload.
+        if failure == "later_destination":
+            assert [destination.id for destination in saved.destinations] == [
+                destination_ids[0],
+                destination_ids[2],
+            ]
+            expected_ids = [destination_ids[1]]
+        else:
+            assert [destination.id for destination in saved.destinations] == []
+            expected_ids = destination_ids
         if pending is not None:
             assert pending.resolved
             assert pending.resolved_cert_id == saved.id
