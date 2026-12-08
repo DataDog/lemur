@@ -375,3 +375,65 @@ def test_scheduled_reissue_delivers_past_failed_destination(
         }
     assert committed == {first_id, last_id}
     assert failed_id not in committed
+
+
+def test_reissue_batch_rolls_back_only_the_failed_certificate(
+    session, issuer_plugin, crypto_authority, logged_in_user
+):
+    """A replacement that fails while being built is not saved by the next commit."""
+    from sqlalchemy import select
+
+    from lemur import database
+    from lemur.certificates import cli
+    from lemur.certificates.models import (
+        Certificate,
+        certificate_replacement_associations as links,
+    )
+    from lemur.tests.factories import CertificateFactory, UserFactory
+
+    user = UserFactory()
+    first, failed, last = (CertificateFactory(user=user) for _ in range(3))
+    session.commit()
+    for certificate in (first, failed, last):
+        certificate.authority = crypto_authority
+    session.commit()
+    first_id, failed_id, last_id = first.id, failed.id, last.id
+    check = Certificate.check_integrity
+
+    def fail_for_failed(self):
+        # Fails while building the replacement, after replaces is already set.
+        if self.description.startswith(f"Reissued by Lemur for cert ID {failed_id}"):
+            raise AssertionError("simulated chain verification failure")
+        return check(self)
+
+    with (
+        mock.patch.object(Certificate, "check_integrity", fail_for_failed),
+        mock.patch.object(cli, "print_certificate_details"),
+        mock.patch.object(cli, "validate_certificate", return_value=None),
+        mock.patch.object(
+            cli, "get_all_pending_reissue", return_value=[first, failed, last]
+        ),
+    ):
+        with pytest.raises(RuntimeError, match="Certificate reissuance failed"):
+            cli.reissue(None, False, True)
+
+    # A separate connection shows what was committed, not what the session holds.
+    with database.db.engine.connect() as connection:
+        replaced = [
+            row[0]
+            for row in connection.execute(select([links.c.replaced_certificate_id]))
+        ]
+        notify = dict(
+            connection.execute(
+                select([Certificate.id, Certificate.notify]).where(
+                    Certificate.id.in_([first_id, failed_id, last_id])
+                )
+            ).fetchall()
+        )
+    # Committed before the failure, so the rollback must not undo it.
+    assert replaced.count(first_id) == 1
+    # The failed attempt left nothing behind.
+    assert failed_id not in replaced
+    assert notify[failed_id] is True
+    # The batch continued, and its commit did not carry the failed attempt.
+    assert replaced.count(last_id) == 1

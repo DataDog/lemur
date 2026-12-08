@@ -228,6 +228,8 @@ def request_reissue(certificate, notify, commit):
         status = SUCCESS_METRIC_STATUS
 
     except Exception as e:
+        # Discard this attempt so the next certificate's commit cannot save it.
+        database.rollback()
         capture_exception(extra={"certificate_name": str(certificate.name)})
         current_app.logger.exception(
             f"Error reissuing certificate: {certificate.name}", exc_info=True
