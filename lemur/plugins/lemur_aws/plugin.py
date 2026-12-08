@@ -306,9 +306,8 @@ class AWSSourcePlugin(SourcePlugin):
                 "none",  # Discover IAM certs only in this account and regions
             ],
             "default": "all",
-            "helpMessage": "Type of AWS endpoint to discover. Defaults to all if not set. "
-            "'all' discovers both load balancers and CloudFront distributions, and does not take "
-            "over endpoints already owned by another active AWS source.",
+            "helpMessage": "Type of AWS endpoint to discover. Defaults to all if not set, "
+            "which discovers both load balancers and CloudFront distributions.",
         },
     ]
 

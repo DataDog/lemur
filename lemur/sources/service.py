@@ -33,9 +33,6 @@ from lemur.logs import service as log_service
 from lemur.plugins.base import plugins
 from lemur.plugins.utils import get_plugin_option, set_plugin_option
 
-AWS_SOURCE_PLUGIN = "aws-source"
-AWS_ENDPOINT_TYPES_ALL = (None, "all")
-
 
 def certificate_create(certificate, source):
     data, errors = CertificateUploadInputSchema().load(certificate)
@@ -117,11 +114,6 @@ def sync_endpoints(source):
         if (source.plugin_name == "aws-acm-source" and exists and exists.source
                 and exists.source.plugin_name == "aws-source"):
             # Prefer IAM ownership: IAM rotates endpoints; ACM only inventories them.
-            continue
-
-        if _yields_to_existing_aws_owner(source, exists):
-            # An 'all' source can overlap with dedicated elb/cloudfront sources in the same account.
-            # Leave their endpoints alone so ownership doesn't flip on every sync.
             continue
 
         if "primary_certificate" in endpoint:
@@ -208,22 +200,6 @@ def sync_endpoints(source):
             updated += 1
 
     return new, updated, updated_by_hash
-
-
-def _yields_to_existing_aws_owner(source, existing_endpoint):
-    if source.plugin_name != AWS_SOURCE_PLUGIN:
-        return False
-    # An unset endpointType discovers everything, same as 'all'.
-    if get_plugin_option("endpointType", source.options or []) not in AWS_ENDPOINT_TYPES_ALL:
-        return False
-    if not existing_endpoint or not existing_endpoint.source:
-        return False
-    owner = existing_endpoint.source
-    return (
-        owner.id != source.id
-        and owner.plugin_name == AWS_SOURCE_PLUGIN
-        and bool(owner.active)
-    )
 
 
 def get_cert_for_endpoint(source, endpoint, certificate_name):
