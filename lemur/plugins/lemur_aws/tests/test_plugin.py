@@ -368,7 +368,8 @@ def test_get_endpoints_dispatches_on_endpoint_type(app, endpoint_type, expected)
         assert source.get_endpoints(_aws_source_options(endpoint_type)) == expected
 
 
-def test_get_endpoints_cloudfront_failure_is_strict_only_for_explicit_all(app):
+@pytest.mark.parametrize("endpoint_type", ["cloudfront", "all", None])
+def test_get_endpoints_aborts_when_cloudfront_discovery_fails(app, endpoint_type):
     from lemur.plugins.lemur_aws import plugin as aws_plugin
 
     source = aws_plugin.AWSSourcePlugin()
@@ -382,17 +383,50 @@ def test_get_endpoints_cloudfront_failure_is_strict_only_for_explicit_all(app):
         ),
         mock.patch.object(aws_plugin.metrics, "send") as send,
     ):
-        # A dedicated cloudfront source keeps its historical behavior.
-        assert source.get_endpoints(_aws_source_options("cloudfront")) == []
-        # Unset sources may lack CloudFront permissions: keep syncing load balancers.
-        assert source.get_endpoints(_aws_source_options(None)) == ["lb"]
         with pytest.raises(RuntimeError, match="throttled"):
-            source.get_endpoints(_aws_source_options("all"))
+            source.get_endpoints(_aws_source_options(endpoint_type))
 
-    assert send.call_count == 2
-    send.assert_called_with(
+    send.assert_called_once_with(
         "source_sync_fail",
         "counter",
         1,
         metric_tags={"source": "123456789012/cloudfront"},
+    )
+
+
+@pytest.mark.parametrize("endpoint_type", ["elb", "all", None])
+@pytest.mark.parametrize(
+    "failing_call,tag",
+    [("get_all_elbs", "classic"), ("get_all_elbs_v2", "elbv2")],
+)
+def test_get_endpoints_aborts_when_load_balancer_discovery_fails(
+    app, endpoint_type, failing_call, tag
+):
+    from lemur.plugins.lemur_aws import plugin as aws_plugin
+
+    source = aws_plugin.AWSSourcePlugin()
+    options = _aws_source_options(endpoint_type)
+    next(o for o in options if o["name"] == "regions")["value"] = "us-east-1,eu-west-1"
+    healthy = mock.Mock(return_value=[])
+    failing = mock.Mock(side_effect=RuntimeError("denied"))
+    calls = {"get_all_elbs": healthy, "get_all_elbs_v2": healthy}
+    calls[failing_call] = failing
+
+    with (
+        mock.patch.object(aws_plugin.elb, "get_all_elbs", calls["get_all_elbs"]),
+        mock.patch.object(aws_plugin.elb, "get_all_elbs_v2", calls["get_all_elbs_v2"]),
+        mock.patch.object(aws_plugin.cloudfront, "get_all_distributions", return_value=[]),
+        mock.patch.object(aws_plugin.iam, "get_certificate_id_to_arn", return_value={}),
+        mock.patch.object(aws_plugin.metrics, "send") as send,
+    ):
+        with pytest.raises(RuntimeError, match="denied"):
+            source.get_endpoints(options)
+
+    # Stops at the first failing region instead of skipping it.
+    assert failing.call_count == 1
+    send.assert_called_once_with(
+        "source_sync_fail",
+        "counter",
+        1,
+        metric_tags={"source": f"123456789012/us-east-1/{tag}"},
     )

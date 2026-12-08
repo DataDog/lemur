@@ -333,12 +333,9 @@ class AWSSourcePlugin(SourcePlugin):
             return self.get_load_balancers(options, **kwargs)
         elif endpoint_type == "none":
             return []
-        # 'all', or not set. CloudFront discovery is one account-wide call: an explicit 'all'
-        # raises on failure so the sync aborts before expiring every distribution it owns.
-        # Unset sources predate CloudFront discovery and may lack CloudFront permissions, so
-        # they keep syncing load balancers and only log the failure.
+        # 'all', or not set.
         return self.get_load_balancers(options, **kwargs) + self.get_distributions(
-            options, raise_on_error=endpoint_type == "all", **kwargs
+            options, **kwargs
         )
 
     def get_load_balancers(self, options, **kwargs):
@@ -359,21 +356,22 @@ class AWSSourcePlugin(SourcePlugin):
             try:
                 elbs = elb.get_all_elbs(account_number=account_number, region=region)
             except Exception:  # noqa
+                # Abort the sync: skipping the region would leave its endpoints stale and
+                # expire_endpoints would delete them. sync() reports the aborted sync.
                 current_app.logger.warning(
                     {
-                        "message": "Failed to describe classic load balancers, skipping region",
+                        "message": "Failed to describe classic load balancers",
                         "account_number": account_number,
                         "region": region,
                     }
                 )
-                capture_exception()
                 metrics.send(
                     "source_sync_fail",
                     "counter",
                     1,
                     metric_tags={"source": f"{account_number}/{region}/classic"},
                 )
-                continue
+                raise
 
             current_app.logger.info(
                 {
@@ -397,19 +395,18 @@ class AWSSourcePlugin(SourcePlugin):
             except Exception:  # noqa
                 current_app.logger.warning(
                     {
-                        "message": "Failed to describe advanced load balancers, skipping region",
+                        "message": "Failed to describe advanced load balancers",
                         "account_number": account_number,
                         "region": region,
                     }
                 )
-                capture_exception()
                 metrics.send(
                     "source_sync_fail",
                     "counter",
                     1,
                     metric_tags={"source": f"{account_number}/{region}/elbv2"},
                 )
-                continue
+                raise
 
             current_app.logger.info(
                 {
@@ -428,7 +425,7 @@ class AWSSourcePlugin(SourcePlugin):
                     continue
         return endpoints
 
-    def get_distributions(self, options, raise_on_error=False, **kwargs):
+    def get_distributions(self, options, **kwargs):
         endpoints = []
         account_number = self.get_option("accountNumber", options)
         try:
@@ -437,23 +434,21 @@ class AWSSourcePlugin(SourcePlugin):
                 account_number=account_number
             )
         except Exception as e:  # noqa
-            if raise_on_error:
-                raise
             current_app.logger.warning(
                 {
-                    "message": "Failed to describe CloudFront distributions, skipping",
+                    "message": "Failed to describe CloudFront distributions",
                     "account_number": account_number,
                     "error": str(e),
                 }
             )
-            capture_exception()
             metrics.send(
                 "source_sync_fail",
                 "counter",
                 1,
                 metric_tags={"source": f"{account_number}/cloudfront"},
             )
-            return endpoints
+            # One account-wide call: abort so expire_endpoints doesn't delete every distribution.
+            raise
 
         current_app.logger.info(
             {
