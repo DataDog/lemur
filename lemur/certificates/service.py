@@ -524,8 +524,13 @@ def defer_destinations(data):
     building a replacement lets the first failed upload abort the rest, and the
     unfinished replacement can stay in the session. Deferring lets the renewal be
     saved first and each destination be delivered independently. See
-    upload_saved_renewal. New certificates keep attaching destinations during
-    construction, so a failed upload still fails the request and nothing is saved.
+    upload_saved_renewal.
+
+    A certificate with no predecessor in "replaces", such as a first issuance or
+    a certificate imported through the API or UI, still uploads to its
+    destinations while it is being built. A failed upload raises before the
+    certificate is committed, so the request fails and Lemur stores no
+    certificate. Destinations before the failed one keep the upload.
     """
     if data.get("body") and data.get("replaces"):
         return list(data.pop("destinations", None) or [])
