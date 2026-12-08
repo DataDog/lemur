@@ -518,19 +518,12 @@ def import_certificate(**kwargs):
 
 
 def defer_destinations(data):
-    """Deliver a renewal's destinations only after it is saved.
+    """Pop a renewal's destinations so they are delivered after it is saved.
 
-    Uploads run from a SQLAlchemy "append" listener. Attaching destinations while
-    building a replacement lets the first failed upload abort the rest, and the
-    unfinished replacement can stay in the session. Deferring lets the renewal be
-    saved first and each destination be delivered independently. See
-    upload_saved_renewal.
-
-    A certificate with no predecessor in "replaces", such as a first issuance or
-    a certificate imported through the API or UI, still uploads to its
-    destinations while it is being built. A failed upload raises before the
-    certificate is committed, so the request fails and Lemur stores no
-    certificate. Destinations before the failed one keep the upload.
+    Uploading while building a replacement lets one failure skip the remaining
+    destinations and leave the replacement in the session. Certificates without
+    a predecessor keep uploading during construction, so a failed upload fails
+    the request and the certificate is not stored.
     """
     if data.get("body") and data.get("replaces"):
         return list(data.pop("destinations", None) or [])
@@ -538,11 +531,10 @@ def defer_destinations(data):
 
 
 def upload_saved_renewal(cert, destinations):
-    """Attach and deliver each destination independently.
+    """Attach each destination to a saved certificate, one commit per destination.
 
-    A destination whose upload fails is left unattached rather than recorded as
-    delivered. Retry delivery by manually reattaching the saved certificate to
-    the failed destination.
+    A failed upload leaves that destination unattached and does not stop the
+    others. Retry by reattaching the same certificate manually.
     """
     if not destinations:
         return []
