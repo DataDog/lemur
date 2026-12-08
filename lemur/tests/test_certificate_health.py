@@ -117,6 +117,7 @@ def test_destination_check_preloads_only_metadata(session, destination_plugin):
     from lemur.tests.factories import CertificateFactory, DestinationFactory
 
     predecessor = CertificateFactory()
+    predecessor.not_after = NOW.shift(days=30)
     replacement = CertificateFactory()
     destination = DestinationFactory(options=[])
     predecessor.destinations = [destination]
@@ -129,6 +130,7 @@ def test_destination_check_preloads_only_metadata(session, destination_plugin):
     cert = health.get_certificates_for_health_check(NOW).filter_by(id=replacement_id).one()
     assert {"body", "private_key", "chain", "csr"} <= inspect(cert).unloaded
     parent = cert.replaces[0]
+    assert "not_after" not in inspect(parent).unloaded
     assert {"body", "private_key", "chain", "csr"} <= inspect(parent).unloaded
     assert "options" in inspect(parent.destinations[0]).unloaded
     statements = []
@@ -301,6 +303,50 @@ def test_missing_destination_checks_every_predecessor(app):
     )
     states, _ = emit([cert])
     assert states[(42, "replacement_missing_destinations")] == 1
+
+
+@pytest.mark.parametrize("seconds,failed", [(-1, False), (0, False), (1, True)])
+def test_missing_destination_only_checks_unexpired_predecessors(app, seconds, failed):
+    cert = certificate(replaces=[certificate(
+        id=41, not_after=NOW.shift(seconds=seconds),
+        destinations=[SimpleNamespace(id=10)],
+    )])
+    states, summary = emit([cert])
+    assert states[(42, "replacement_missing_destinations")] == int(failed)
+    assert summary["errors"] == 0
+
+
+def test_missing_destination_ignores_expired_predecessor_in_mixed_chain(app):
+    cert = certificate(
+        replaces=[
+            certificate(id=40, not_after=NOW.shift(days=-1),
+                        destinations=[SimpleNamespace(id=10)]),
+            certificate(id=41, destinations=[SimpleNamespace(id=11)]),
+        ],
+        destinations=[SimpleNamespace(id=11)],
+    )
+    states, _ = emit([cert])
+    assert states[(42, "replacement_missing_destinations")] == 0
+
+
+def test_missing_destination_health_recovers_when_predecessor_expires(app):
+    predecessor = certificate(id=41, destinations=[SimpleNamespace(id=10)])
+    cert = certificate(replaces=[predecessor])
+    failed, _ = emit([cert])
+    predecessor.not_after = NOW
+    recovered, _ = emit([cert])
+    assert failed[(42, "replacement_missing_destinations")] == 1
+    assert recovered[(42, "replacement_missing_destinations")] == 0
+
+
+def test_missing_destination_health_recovers_after_intentional_retirement(app):
+    predecessor = certificate(id=41, destinations=[SimpleNamespace(id=10)])
+    cert = certificate(replaces=[predecessor])
+    failed, _ = emit([cert])
+    predecessor.destinations.clear()
+    recovered, _ = emit([cert])
+    assert failed[(42, "replacement_missing_destinations")] == 1
+    assert recovered[(42, "replacement_missing_destinations")] == 0
 
 
 def test_missing_policy_emits_failure_without_evaluation_errors(app):

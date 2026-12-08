@@ -68,6 +68,7 @@ def replacement_missing_destinations(certificate, now):
     return any(
         destination.id not in destinations
         for predecessor in certificate.replaces
+        if arrow.get(predecessor.not_after) > now
         for destination in predecessor.destinations
     )
 
@@ -102,7 +103,7 @@ def get_certificates_for_health_check(now):
             joinedload(Certificate.rotation_policy),
             selectinload(Certificate.replaced).load_only(Certificate.id),
             selectinload(Certificate.destinations).load_only(Destination.id),
-            selectinload(Certificate.replaces).load_only(Certificate.id)
+            selectinload(Certificate.replaces).load_only(Certificate.id, Certificate.not_after)
             .selectinload(Certificate.destinations).load_only(Destination.id),
             selectinload(Certificate.endpoints_assoc).joinedload(EndpointsCertificates.endpoint),
         )
