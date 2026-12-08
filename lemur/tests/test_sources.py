@@ -375,7 +375,7 @@ def test_aws_destination_creates_source_discovering_all_endpoints(app):
 
     source_options = create.call_args.kwargs["options"]
     assert create.call_args.kwargs["plugin_name"] == "aws-source"
-    assert get_plugin_option("endpointType", source_options) is None
+    assert get_plugin_option("endpointType", source_options) == "all"
     assert get_plugin_option("accountNumber", source_options) == "123456789012"
     assert get_plugin_option("path", source_options) == "/cloudfront/"
 
