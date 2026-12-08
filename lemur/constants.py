@@ -13,6 +13,7 @@ NONSTANDARD_NAMING_TEMPLATE = "{issuer}-{not_before}-{not_after}"
 
 SUCCESS_METRIC_STATUS = "success"
 FAILURE_METRIC_STATUS = "failure"
+SKIPPED_METRIC_STATUS = "skipped"
 
 
 CERTIFICATE_KEY_TYPES = [

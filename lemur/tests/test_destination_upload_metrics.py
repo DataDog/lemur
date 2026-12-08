@@ -4,16 +4,23 @@ from unittest.mock import Mock, patch
 import pytest
 
 from lemur.certificates import models
-from lemur.constants import FAILURE_METRIC_STATUS, SUCCESS_METRIC_STATUS
+from lemur.constants import (
+    FAILURE_METRIC_STATUS,
+    SKIPPED_METRIC_STATUS,
+    SUCCESS_METRIC_STATUS,
+)
 
 
-@pytest.mark.parametrize("fails", [False, True])
-def test_destination_upload_metrics(app, fails):
+@pytest.mark.parametrize(
+    "outcome", [SUCCESS_METRIC_STATUS, FAILURE_METRIC_STATUS, SKIPPED_METRIC_STATUS]
+)
+def test_destination_upload_metrics(app, outcome):
     certificate = SimpleNamespace(
         name="test-certificate",
         expired=False,
         body="body",
-        private_key="key",
+        # Without a key, a destination that requires one cannot be uploaded to.
+        private_key=None if outcome == SKIPPED_METRIC_STATUS else "key",
         chain="chain",
         replaces=[],
     )
@@ -23,23 +30,24 @@ def test_destination_upload_metrics(app, fails):
         options=[],
         description='{"datacenter": "us1.staging.dog"}',
     )
-    plugin = Mock()
+    plugin = Mock(requires_key=True)
     error = ValueError("Upload failed")
-    if fails:
+    if outcome == FAILURE_METRIC_STATUS:
         plugin.upload.side_effect = error
     with (
         patch.object(models.plugins, "get", return_value=plugin),
         patch.object(models, "capture_exception"),
         patch.object(models.metrics, "send") as metric,
     ):
-        if fails:
+        if outcome == FAILURE_METRIC_STATUS:
             with pytest.raises(ValueError) as raised:
                 models.update_destinations(certificate, destination, None)
             assert raised.value is error
         else:
             models.update_destinations(certificate, destination, None)
+        assert plugin.upload.called == (outcome != SKIPPED_METRIC_STATUS)
         tags = {
-            "status": FAILURE_METRIC_STATUS if fails else SUCCESS_METRIC_STATUS,
+            "status": outcome,
             "certificate": certificate.name,
             "destination": destination.label,
             "datacenter": "us1.staging.dog",

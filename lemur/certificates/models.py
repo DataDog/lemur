@@ -37,7 +37,11 @@ from werkzeug.utils import cached_property
 
 from lemur.common import defaults, utils, validators
 from lemur.common.coa_isolation import validate_coa_paths
-from lemur.constants import SUCCESS_METRIC_STATUS, FAILURE_METRIC_STATUS
+from lemur.constants import (
+    FAILURE_METRIC_STATUS,
+    SKIPPED_METRIC_STATUS,
+    SUCCESS_METRIC_STATUS,
+)
 from lemur.database import db
 from lemur.domains.models import Domain
 from lemur.extensions import metrics
@@ -523,6 +527,9 @@ def update_destinations(target, value, initiator):
                 replaces=[certificate.body for certificate in target.replaces],
             )
             status = SUCCESS_METRIC_STATUS
+        else:
+            # Nothing was sent: the destination needs a private key Lemur does not have.
+            status = SKIPPED_METRIC_STATUS
     except Exception:
         capture_exception()
         raise
