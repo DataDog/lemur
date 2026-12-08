@@ -219,7 +219,7 @@ def test_renewal_continues_past_destination_failure(
             for destination in destinations
             if destination.id in expected_ids
         ]
-        service.upload_saved_renewal(saved, missing)
+        assert service.upload_saved_renewal(saved, missing) == []
         assert {destination.id for destination in saved.destinations} == set(
             destination_ids
         )
@@ -228,6 +228,52 @@ def test_renewal_continues_past_destination_failure(
         assert client.import_certificate.call_count == int(include_acm)
         later_plugin.upload.assert_called_once()
         assert mint.call_count == int(entry_point == "create")
+
+
+def test_upload_saved_renewal_reports_failed_destinations(session):
+    """Failures are returned and counted once per certificate, successes are not."""
+    from lemur.certificates import service
+    from lemur.plugins.base import plugins
+    from lemur.tests.factories import CertificateFactory, DestinationFactory
+
+    cert = CertificateFactory()
+    failing = DestinationFactory(plugin_name="failing-destination", options=[])
+    healthy = DestinationFactory(plugin_name="healthy-destination", options=[])
+    session.commit()
+    failing_plugin = mock.Mock(requires_key=False)
+    failing_plugin.upload.side_effect = RuntimeError("simulated destination failure")
+    healthy_plugin = mock.Mock(requires_key=False)
+
+    def attach_failed_calls(send):
+        return [c for c in send.call_args_list if c.args[0] == "certificate_destination_attach_failed"]
+
+    with (
+        mock.patch.object(
+            plugins,
+            "get",
+            side_effect=lambda name: (
+                failing_plugin if name == "failing-destination" else healthy_plugin
+            ),
+        ),
+        mock.patch.object(service.metrics, "send") as send,
+    ):
+        failed = service.upload_saved_renewal(cert, [failing, healthy])
+        assert failed == [(failing.id, failing.label)]
+        assert [d.id for d in cert.destinations] == [healthy.id]
+        assert attach_failed_calls(send) == [
+            mock.call(
+                "certificate_destination_attach_failed",
+                "counter",
+                1,
+                metric_tags={"certificate": cert.name},
+            )
+        ]
+
+        send.reset_mock()
+        failing_plugin.upload.side_effect = None
+        assert service.upload_saved_renewal(cert, [failing]) == []
+        assert {d.id for d in cert.destinations} == {healthy.id, failing.id}
+        assert attach_failed_calls(send) == []
 
 
 def test_new_certificate_upload_failure_fails_and_saves_nothing(session, logged_in_user):
