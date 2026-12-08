@@ -518,15 +518,18 @@ def import_certificate(**kwargs):
 
 
 def defer_destinations(data):
-    """Keep destination delivery out of certificate construction.
+    """Deliver a renewal's destinations only after it is saved.
 
-    Uploads run from a SQLAlchemy "append" listener, so attaching destinations
-    while building the certificate means the first failing upload aborts the
-    whole construction and the destinations after it are never attempted.
-    Deferring lets the certificate be saved first and each destination be
-    delivered independently. See upload_saved_renewal.
+    Uploads run from a SQLAlchemy "append" listener. Attaching destinations while
+    building a replacement lets the first failed upload abort the rest, and the
+    unfinished replacement can stay in the session. Deferring lets the renewal be
+    saved first and each destination be delivered independently. See
+    upload_saved_renewal. New certificates keep attaching destinations during
+    construction, so a failed upload still fails the request and nothing is saved.
     """
-    return list(data.pop("destinations", None) or [])
+    if data.get("body") and data.get("replaces"):
+        return list(data.pop("destinations", None) or [])
+    return []
 
 
 def upload_saved_renewal(cert, destinations):
