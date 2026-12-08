@@ -302,10 +302,13 @@ class AWSSourcePlugin(SourcePlugin):
             "available": [
                 "elb",  # Discover IAM certs, elb and elbv2 in this account and regions
                 "cloudfront",  # Discover IAM certs, CloudFront distributions in this account and regions
+                "all",  # Discover IAM certs, elb, elbv2 and CloudFront distributions in this account
                 "none",  # Discover IAM certs only in this account and regions
             ],
             "default": "elb",
-            "helpMessage": "Type of AWS endpoint to discover. Defaults to elb if not set.",
+            "helpMessage": "Type of AWS endpoint to discover. Defaults to elb if not set. "
+            "'all' discovers both load balancers and CloudFront distributions, and does not take "
+            "over endpoints already owned by another active AWS source.",
         },
     ]
 
@@ -327,6 +330,12 @@ class AWSSourcePlugin(SourcePlugin):
         endpoint_type = self.get_option("endpointType", options)
         if endpoint_type == "cloudfront":
             return self.get_distributions(options, **kwargs)
+        elif endpoint_type == "all":
+            # CloudFront discovery is one account-wide call. Raise on failure so the sync aborts
+            # before expiring every distribution this source owns.
+            return self.get_load_balancers(options, **kwargs) + self.get_distributions(
+                options, raise_on_error=True, **kwargs
+            )
         elif endpoint_type == "none":
             return []
         else:
@@ -419,7 +428,7 @@ class AWSSourcePlugin(SourcePlugin):
                     continue
         return endpoints
 
-    def get_distributions(self, options, **kwargs):
+    def get_distributions(self, options, raise_on_error=False, **kwargs):
         endpoints = []
         account_number = self.get_option("accountNumber", options)
         try:
@@ -428,6 +437,8 @@ class AWSSourcePlugin(SourcePlugin):
                 account_number=account_number
             )
         except Exception as e:  # noqa
+            if raise_on_error:
+                raise
             capture_exception()
             return endpoints
 

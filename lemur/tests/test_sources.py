@@ -342,3 +342,110 @@ def test_sources_list_patch(client, token, status):
         client.patch(api.url_for(SourcesList), data={}, headers=token).status_code
         == status
     )
+
+
+def _endpoint_payload(name, dnsname, certificate_name):
+    return dict(
+        name=name,
+        dnsname=dnsname,
+        type="cloudfront",
+        port=443,
+        policy=dict(name="cloudfront-none", ciphers=[]),
+        primary_certificate=dict(
+            name=certificate_name, path="/cloudfront/", registry_type="iam"
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    "syncing_type,owner_plugin,owner_type,owner_active,taken_over",
+    [
+        # An 'all' source leaves endpoints owned by another active AWS source alone.
+        ("all", "aws-source", "cloudfront", True, False),
+        ("all", "aws-source", "all", True, False),
+        # It picks up endpoints whose owner is inactive or not an AWS IAM source.
+        ("all", "aws-source", "cloudfront", False, True),
+        ("all", "test-source", None, True, True),
+        # Dedicated sources keep their existing last-writer-wins behavior.
+        ("cloudfront", "aws-source", "all", True, True),
+    ],
+)
+def test_sync_endpoints_all_source_ownership(
+    session, syncing_type, owner_plugin, owner_type, owner_active, taken_over
+):
+    from unittest import mock
+    from lemur.endpoints import service as endpoint_service
+    from lemur.sources import service as source_service
+    from lemur.tests.factories import EndpointFactory, SourceFactory, CertificateFactory
+    from lemur.plugins.lemur_aws.plugin import AWSSourcePlugin
+
+    source_service.plugins.register(AWSSourcePlugin)
+    syncing = SourceFactory(
+        plugin_name="aws-source",
+        options=[{"name": "endpointType", "value": syncing_type}],
+    )
+    owner = SourceFactory(
+        plugin_name=owner_plugin,
+        active=owner_active,
+        options=[{"name": "endpointType", "value": owner_type}],
+    )
+    crt = CertificateFactory()
+    suffix = f"{syncing_type}-{owner_plugin}-{owner_type}-{owner_active}"
+    owned_name, new_name = f"owned-{suffix}", f"new-{suffix}"
+    owned = EndpointFactory(
+        name=owned_name, dnsname=f"{owned_name}.cloudfront.net", port=443, source=owner
+    )
+    owned.primary_certificate = crt
+    session.commit()
+
+    with mock.patch.object(
+        AWSSourcePlugin,
+        "get_endpoints",
+        return_value=[
+            _endpoint_payload(owned_name, f"{owned_name}.cloudfront.net", crt.name),
+            _endpoint_payload(new_name, f"{new_name}.cloudfront.net", crt.name),
+        ],
+    ):
+        new, updated, _ = source_service.sync_endpoints(syncing)
+
+    assert new == 1
+    assert updated == (1 if taken_over else 0)
+    assert endpoint_service.get_by_name(new_name).source_id == syncing.id
+    session.refresh(owned)
+    assert owned.source_id == (syncing.id if taken_over else owner.id)
+
+
+def test_aws_destination_creates_source_discovering_all_endpoints(app):
+    from copy import deepcopy
+    from unittest import mock
+    from lemur.plugins.base import plugins
+    from lemur.plugins.lemur_aws.plugin import AWSDestinationPlugin, AWSSourcePlugin
+    from lemur.plugins.utils import get_plugin_option, set_plugin_option
+    from lemur.sources import service as source_service
+
+    options = deepcopy(AWSDestinationPlugin.options)
+    set_plugin_option("accountNumber", "123456789012", options)
+    set_plugin_option("path", "/cloudfront/", options)
+    destination = mock.Mock(
+        plugin_name=AWSDestinationPlugin.slug,
+        label="us7.prod.dog-aws-cloudfront",
+        description="RUM browser intake",
+        options=options,
+    )
+    plugin_by_slug = {
+        AWSDestinationPlugin.slug: AWSDestinationPlugin(),
+        AWSSourcePlugin.slug: AWSSourcePlugin(),
+    }
+
+    with (
+        mock.patch.object(plugins, "get", side_effect=lambda slug: plugin_by_slug[slug]),
+        mock.patch.object(source_service, "get_all", return_value=[]),
+        mock.patch.object(source_service, "create") as create,
+    ):
+        assert source_service.add_destination_to_sources(destination) is True
+
+    source_options = create.call_args.kwargs["options"]
+    assert create.call_args.kwargs["plugin_name"] == "aws-source"
+    assert get_plugin_option("endpointType", source_options) == "all"
+    assert get_plugin_option("accountNumber", source_options) == "123456789012"
+    assert get_plugin_option("path", source_options) == "/cloudfront/"

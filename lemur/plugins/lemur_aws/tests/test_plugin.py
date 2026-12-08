@@ -334,3 +334,54 @@ def test_replace_sni_certificate_uses_old_certificate_path(app):
             }
         ],
     )
+
+
+def _aws_source_options(endpoint_type):
+    from copy import deepcopy
+    from lemur.plugins.base import plugins
+    from lemur.plugins.utils import set_plugin_option
+
+    options = deepcopy(plugins.get("aws-source").options)
+    set_plugin_option("accountNumber", "123456789012", options)
+    set_plugin_option("endpointType", endpoint_type, options)
+    return options
+
+
+@pytest.mark.parametrize(
+    "endpoint_type,expected",
+    [
+        (None, ["lb"]),
+        ("elb", ["lb"]),
+        ("cloudfront", ["distribution"]),
+        ("all", ["lb", "distribution"]),
+        ("none", []),
+    ],
+)
+def test_get_endpoints_dispatches_on_endpoint_type(app, endpoint_type, expected):
+    from lemur.plugins.lemur_aws.plugin import AWSSourcePlugin
+
+    source = AWSSourcePlugin()
+    with (
+        mock.patch.object(source, "get_load_balancers", return_value=["lb"]),
+        mock.patch.object(source, "get_distributions", return_value=["distribution"]),
+    ):
+        assert source.get_endpoints(_aws_source_options(endpoint_type)) == expected
+
+
+def test_get_endpoints_all_raises_when_cloudfront_discovery_fails(app):
+    from lemur.plugins.lemur_aws import plugin as aws_plugin
+
+    source = aws_plugin.AWSSourcePlugin()
+    with (
+        mock.patch.object(source, "get_load_balancers", return_value=["lb"]),
+        mock.patch.object(aws_plugin.iam, "get_certificate_id_to_arn", return_value={}),
+        mock.patch.object(
+            aws_plugin.cloudfront,
+            "get_all_distributions",
+            side_effect=RuntimeError("throttled"),
+        ),
+    ):
+        # A dedicated cloudfront source keeps its historical behavior.
+        assert source.get_endpoints(_aws_source_options("cloudfront")) == []
+        with pytest.raises(RuntimeError, match="throttled"):
+            source.get_endpoints(_aws_source_options("all"))
