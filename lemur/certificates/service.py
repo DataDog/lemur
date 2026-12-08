@@ -537,10 +537,7 @@ def upload_saved_renewal(cert, destinations):
 
     A destination whose upload fails is left unattached rather than recorded as
     delivered. Retry delivery by manually reattaching the saved certificate to
-    the failed destination. Source sync inventories deployed certificates and
-    cannot reliably retry a replacement that was never uploaded. Failures are
-    logged and counted; they do not stop the remaining destinations and do not
-    abort the certificate.
+    the failed destination.
     """
     if not destinations:
         return []
