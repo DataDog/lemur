@@ -363,6 +363,8 @@ def _endpoint_payload(name, dnsname, certificate_name):
         # An 'all' source leaves endpoints owned by another active AWS source alone.
         ("all", "aws-source", "cloudfront", True, False),
         ("all", "aws-source", "all", True, False),
+        # An unset endpointType discovers everything, so it yields the same way.
+        (None, "aws-source", "elb", True, False),
         # It picks up endpoints whose owner is inactive or not an AWS IAM source.
         ("all", "aws-source", "cloudfront", False, True),
         ("all", "test-source", None, True, True),
@@ -446,6 +448,13 @@ def test_aws_destination_creates_source_discovering_all_endpoints(app):
 
     source_options = create.call_args.kwargs["options"]
     assert create.call_args.kwargs["plugin_name"] == "aws-source"
-    assert get_plugin_option("endpointType", source_options) == "all"
+    assert get_plugin_option("endpointType", source_options) is None
     assert get_plugin_option("accountNumber", source_options) == "123456789012"
     assert get_plugin_option("path", source_options) == "/cloudfront/"
+
+    source = AWSSourcePlugin()
+    with (
+        mock.patch.object(source, "get_load_balancers", return_value=["lb"]),
+        mock.patch.object(source, "get_distributions", return_value=["distribution"]),
+    ):
+        assert source.get_endpoints(source_options) == ["lb", "distribution"]

@@ -34,7 +34,7 @@ from lemur.plugins.base import plugins
 from lemur.plugins.utils import get_plugin_option, set_plugin_option
 
 AWS_SOURCE_PLUGIN = "aws-source"
-AWS_ENDPOINT_TYPE_ALL = "all"
+AWS_ENDPOINT_TYPES_ALL = (None, "all")
 
 
 def certificate_create(certificate, source):
@@ -120,7 +120,7 @@ def sync_endpoints(source):
             continue
 
         if _yields_to_existing_aws_owner(source, exists):
-            # An 'all' source overlaps with dedicated elb/cloudfront sources in the same account.
+            # An 'all' source can overlap with dedicated elb/cloudfront sources in the same account.
             # Leave their endpoints alone so ownership doesn't flip on every sync.
             continue
 
@@ -213,7 +213,8 @@ def sync_endpoints(source):
 def _yields_to_existing_aws_owner(source, existing_endpoint):
     if source.plugin_name != AWS_SOURCE_PLUGIN:
         return False
-    if get_plugin_option("endpointType", source.options or []) != AWS_ENDPOINT_TYPE_ALL:
+    # An unset endpointType discovers everything, same as 'all'.
+    if get_plugin_option("endpointType", source.options or []) not in AWS_ENDPOINT_TYPES_ALL:
         return False
     if not existing_endpoint or not existing_endpoint.source:
         return False
@@ -616,13 +617,6 @@ def add_destination_to_sources(dst):
         set_plugin_option(
             option['name'], get_plugin_option(option['name'], dst.options), src_options
         )
-    if (
-        destination_plugin.sync_as_source_name == AWS_SOURCE_PLUGIN
-        and not get_plugin_option("endpointType", src_options)
-    ):
-        # Destinations have no endpointType, so without this the source only discovers ELBs
-        # and CloudFront distributions using the uploaded certs are never rotated.
-        set_plugin_option("endpointType", AWS_ENDPOINT_TYPE_ALL, src_options)
     create(
         label=dst.label,
         plugin_name=destination_plugin.sync_as_source_name,

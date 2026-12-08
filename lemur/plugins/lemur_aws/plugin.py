@@ -305,8 +305,8 @@ class AWSSourcePlugin(SourcePlugin):
                 "all",  # Discover IAM certs, elb, elbv2 and CloudFront distributions in this account
                 "none",  # Discover IAM certs only in this account and regions
             ],
-            "default": "elb",
-            "helpMessage": "Type of AWS endpoint to discover. Defaults to elb if not set. "
+            "default": "all",
+            "helpMessage": "Type of AWS endpoint to discover. Defaults to all if not set. "
             "'all' discovers both load balancers and CloudFront distributions, and does not take "
             "over endpoints already owned by another active AWS source.",
         },
@@ -330,16 +330,17 @@ class AWSSourcePlugin(SourcePlugin):
         endpoint_type = self.get_option("endpointType", options)
         if endpoint_type == "cloudfront":
             return self.get_distributions(options, **kwargs)
-        elif endpoint_type == "all":
-            # CloudFront discovery is one account-wide call. Raise on failure so the sync aborts
-            # before expiring every distribution this source owns.
-            return self.get_load_balancers(options, **kwargs) + self.get_distributions(
-                options, raise_on_error=True, **kwargs
-            )
+        elif endpoint_type == "elb":
+            return self.get_load_balancers(options, **kwargs)
         elif endpoint_type == "none":
             return []
-        else:
-            return self.get_load_balancers(options, **kwargs)
+        # 'all', or not set. CloudFront discovery is one account-wide call: an explicit 'all'
+        # raises on failure so the sync aborts before expiring every distribution it owns.
+        # Unset sources predate CloudFront discovery and may lack CloudFront permissions, so
+        # they keep syncing load balancers and only log the failure.
+        return self.get_load_balancers(options, **kwargs) + self.get_distributions(
+            options, raise_on_error=endpoint_type == "all", **kwargs
+        )
 
     def get_load_balancers(self, options, **kwargs):
         endpoints = []
@@ -439,7 +440,20 @@ class AWSSourcePlugin(SourcePlugin):
         except Exception as e:  # noqa
             if raise_on_error:
                 raise
+            current_app.logger.warning(
+                {
+                    "message": "Failed to describe CloudFront distributions, skipping",
+                    "account_number": account_number,
+                    "error": str(e),
+                }
+            )
             capture_exception()
+            metrics.send(
+                "source_sync_fail",
+                "counter",
+                1,
+                metric_tags={"source": f"{account_number}/cloudfront"},
+            )
             return endpoints
 
         current_app.logger.info(

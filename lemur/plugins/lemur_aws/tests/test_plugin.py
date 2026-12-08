@@ -350,7 +350,7 @@ def _aws_source_options(endpoint_type):
 @pytest.mark.parametrize(
     "endpoint_type,expected",
     [
-        (None, ["lb"]),
+        (None, ["lb", "distribution"]),
         ("elb", ["lb"]),
         ("cloudfront", ["distribution"]),
         ("all", ["lb", "distribution"]),
@@ -368,7 +368,7 @@ def test_get_endpoints_dispatches_on_endpoint_type(app, endpoint_type, expected)
         assert source.get_endpoints(_aws_source_options(endpoint_type)) == expected
 
 
-def test_get_endpoints_all_raises_when_cloudfront_discovery_fails(app):
+def test_get_endpoints_cloudfront_failure_is_strict_only_for_explicit_all(app):
     from lemur.plugins.lemur_aws import plugin as aws_plugin
 
     source = aws_plugin.AWSSourcePlugin()
@@ -380,8 +380,19 @@ def test_get_endpoints_all_raises_when_cloudfront_discovery_fails(app):
             "get_all_distributions",
             side_effect=RuntimeError("throttled"),
         ),
+        mock.patch.object(aws_plugin.metrics, "send") as send,
     ):
         # A dedicated cloudfront source keeps its historical behavior.
         assert source.get_endpoints(_aws_source_options("cloudfront")) == []
+        # Unset sources may lack CloudFront permissions: keep syncing load balancers.
+        assert source.get_endpoints(_aws_source_options(None)) == ["lb"]
         with pytest.raises(RuntimeError, match="throttled"):
             source.get_endpoints(_aws_source_options("all"))
+
+    assert send.call_count == 2
+    send.assert_called_with(
+        "source_sync_fail",
+        "counter",
+        1,
+        metric_tags={"source": "123456789012/cloudfront"},
+    )
