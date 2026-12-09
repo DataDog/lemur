@@ -154,19 +154,12 @@ CELERYBEAT_SCHEDULE = {
     #     },
     #     'schedule': crontab(hour=10, minute=0),
     #  },
-    # 'notify_authority_expirations': {
-    #     'task': 'lemur.common.celery.notify_authority_expirations',
+    # 'send_daily_digest': {
+    #     'task': 'lemur.common.celery.send_daily_digest',
     #     'options': {
     #         'expires': 180
     #     },
-    #     'schedule': crontab(hour=10, minute=0),
-    # },
-    # 'send_security_expiration_summary': {
-    #     'task': 'lemur.common.celery.send_security_expiration_summary',
-    #     'options': {
-    #         'expires': 180
-    #     },
-    #     'schedule': crontab(hour=10, minute=0, day_of_week='mon-fri'),
+    #     'schedule': crontab(hour=14, minute=0),
     # },
 }
 
@@ -190,14 +183,10 @@ SQLALCHEMY_ENGINE_OPTIONS = {
     "pool_timeout": 20,
 }
 
-LEMUR_EMAIL = "lemur@example.com"
-LEMUR_SECURITY_TEAM_EMAIL = ["security@example.com"]
-LEMUR_SECURITY_TEAM_EMAIL_INTERVALS = [15, 2]
-LEMUR_DEFAULT_EXPIRATION_NOTIFICATION_INTERVALS = [30, 15, 2]
-LEMUR_EMAIL_SENDER = "smtp"
+LEMUR_DEFAULT_OWNER = "security@example.com"
 
-# mail configuration
-# MAIL_SERVER = 'mail.example.com'
+# Daily Slack digest; skipped when the webhook is unset
+# LEMUR_SLACK_DIGEST_WEBHOOK = "https://hooks.slack.com/services/..."
 
 PUBLIC_CA_MAX_VALIDITY_DAYS = 397
 DEFAULT_VALIDITY_DAYS = 365

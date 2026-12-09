@@ -12,7 +12,6 @@ from flask import current_app
 from flask_script import Manager
 
 from lemur.authorities.service import get as get_authority
-from lemur.notifications.messaging import send_pending_failure_notification
 from lemur.pending_certificates import service as pending_certificate_service
 from lemur.plugins.base import plugins
 
@@ -109,9 +108,6 @@ def fetch_all_acme():
             error_log["cn"] = pending_cert.cn
 
             error_log["message"] = "Marking pending certificate as resolved"
-            send_pending_failure_notification(
-                pending_cert, notify_owner=pending_cert.notify
-            )
             pending_certificate_service.update(cert.id, resolved=True)
             current_app.logger.error(error_log)
     log_data["message"] = "Complete"

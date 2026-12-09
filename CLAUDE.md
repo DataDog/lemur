@@ -120,6 +120,10 @@ Rules for adding metrics:
 - **Do** add `datacenter` to any metric describing where a cert was deployed. Source it from `destination.description` JSON via `_parse_destination_description()` in `certificates/service.py` (or the analogous `_datacenter_from_description()` in `certificates/models.py`).
 - **Do** add `source` to endpoint-scoped metrics using `endpoint.source.label`.
 
+## Notifications (daily Slack digest)
+
+Lemur has no email. `send_daily_digest` (`lemur/notifications/digest.py`, scheduled in k8s-resources) posts one Slack message a day to `LEMUR_SLACK_DIGEST_WEBHOOK`: certificates due for reissue but not replaced, failed or stuck pending certificates, certificates expiring within `LEMUR_DIGEST_EXPIRING_DAYS` (default 14) split by deployed or not, and certificates issued or revoked in the last 24 hours. Everything is read from the database when the digest runs, so add new digest content as a query there, not as a send call at event time. Run it by hand with `lemur notify digest`. Per-certificate Slack/SNS plugin notifications (`notify_expirations`) still work.
+
 ## Certificate Rotation Groups
 
 Add the same `[rotation-group:<identifier>]` tag to each certificate's description to renew them together. For example, an RSA certificate and an ECDSA certificate can both include:

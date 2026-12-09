@@ -404,7 +404,7 @@ def test_certificate_edit_schema(session):
     data, errors = CertificateEditInputSchema().load(input_data)
 
     assert not errors
-    assert len(data["notifications"]) == 3
+    assert data["notifications"] == []  # no default email notifications
     assert data["roles"][0].name == input_data["owner"]
 
 
@@ -1395,12 +1395,10 @@ def test_certificates_update_owner(
         assert new_cert.owner == new_cert_owner
 
         new_owner_role = role_service.get_by_name(new_cert_owner)
-        new_owner_notification = notification_service.get_by_label(
-            "DEFAULT_NEWOWNER_30_DAY"
-        )
 
+        # the old owner's default notification is dropped and none is created for the new owner
         assert notification not in new_cert.notifications
-        assert new_owner_notification in new_cert.notifications
+        assert not notification_service.get_by_label("DEFAULT_NEWOWNER_30_DAY")
         assert owner_role not in new_cert.roles
         assert new_owner_role in certificate.roles
 
@@ -1432,7 +1430,7 @@ def test_certificate_put_with_data(client, certificate, issuer_plugin):
         headers=VALID_ADMIN_HEADER_TOKEN,
     )
     assert resp.status_code == 200
-    assert len(certificate.notifications) == 3
+    assert certificate.notifications == []  # no default email notifications
     assert certificate.roles[0].name == "bob@example.com"
     assert certificate.notify
 

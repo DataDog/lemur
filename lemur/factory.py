@@ -37,7 +37,7 @@ from sentry_sdk.integrations.flask import FlaskIntegration
 
 from lemur.certificates.hooks import activate_debug_dump
 from lemur.common.health import mod as health
-from lemur.extensions import db, migrate, principal, smtp_mail, metrics, cors
+from lemur.extensions import db, migrate, principal, metrics, cors
 
 
 DEFAULT_BLUEPRINTS = (health,)
@@ -170,7 +170,6 @@ def configure_extensions(app):
     db.init_app(app)
     migrate.init_app(app, db)
     principal.init_app(app)
-    smtp_mail.init_app(app)
     metrics.init_app(app)
 
     # the legacy Raven[flask] relied on SENTRY_CONFIG
@@ -307,19 +306,7 @@ def install_plugins(app):
         else:
             register(plugin)
 
-    # ensure that we have some way to notify
     with app.app_context():
-        slug = app.config.get("LEMUR_DEFAULT_NOTIFICATION_PLUGIN", "email-notification")
-        try:
-            plugins.get(slug)
-        except KeyError:
-            raise Exception(
-                "Unable to locate notification plugin: {slug}. Ensure that "
-                "LEMUR_DEFAULT_NOTIFICATION_PLUGIN is set to a valid and installed notification plugin.".format(
-                    slug=slug
-                )
-            )
-
         if current_app.config.get("USER_DOMAIN_AUTHORIZATION_PROVIDER"):
             try:
                 user_domain_authz_provider = plugins.get(

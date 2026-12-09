@@ -3,14 +3,13 @@ from datetime import timedelta
 
 import arrow
 import boto3
-from moto import mock_sns, mock_sqs, mock_ses
+from moto import mock_sns, mock_sqs
 
 from lemur.notifications import service
 from lemur.certificates.schemas import certificate_notification_output_schema
 from lemur.plugins.lemur_aws.sns import format_message
 from lemur.plugins.lemur_aws.sns import publish
 from lemur.tests.factories import NotificationFactory, CertificateFactory
-from lemur.tests.test_messaging import verify_sender_email
 
 
 @mock_sns()
@@ -125,11 +124,9 @@ def get_options():
 
 @mock_sns()
 @mock_sqs()
-@mock_ses()  # because email notifications are also sent
 def test_send_expiration_notification():
     from lemur.notifications.messaging import send_expiration_notifications
 
-    verify_sender_email()  # emails are sent to owner and security; SNS only used for configured notification
     topic_arn, sqs_client, queue_url = create_and_subscribe_to_topic()
 
     notification = NotificationFactory(plugin_name="aws-sns")
@@ -144,7 +141,7 @@ def test_send_expiration_notification():
     certificate.not_after = in_ten_days
     certificate.notifications.append(notification)
 
-    assert send_expiration_notifications([], []) == (3, 0)  # owner, SNS, and security
+    assert send_expiration_notifications([], []) == (1, 0)  # SNS only
 
     received_messages = sqs_client.receive_message(QueueUrl=queue_url)["Messages"]
     assert len(received_messages) == 1
@@ -159,66 +156,19 @@ def test_send_expiration_notification():
 
 @mock_sns()
 @mock_sqs()
-@mock_ses()
 def test_send_expiration_notification_sns_disabled():
     from lemur.notifications.messaging import send_expiration_notifications
 
     topic_arn, sqs_client, queue_url = create_and_subscribe_to_topic()
     prepare_test()
 
-    # though email is not disabled, we don't send the owner/security notifications via email if
-    # the main notification's plugin is disabled
     assert send_expiration_notifications([], ["aws-sns"]) == (0, 0)
 
     received_messages = sqs_client.receive_message(QueueUrl=queue_url)
     assert "Messages" not in received_messages
 
 
-@mock_sns()
-@mock_sqs()
-@mock_ses()
-def test_send_expiration_notification_email_disabled():
-    from lemur.notifications.messaging import send_expiration_notifications
-
-    topic_arn, sqs_client, queue_url = create_and_subscribe_to_topic()
-    notification, certificate = prepare_test()
-
-    assert send_expiration_notifications([], ["email-notification"]) == (
-        1,
-        0,
-    )  # SNS only
-
-    received_messages = sqs_client.receive_message(QueueUrl=queue_url)["Messages"]
-    assert len(received_messages) == 1
-    expected_message = format_message(
-        certificate_notification_output_schema.dump(certificate).data,
-        "expiration",
-        notification.options,
-    )
-    actual_message = json.loads(received_messages[0]["Body"])["Message"]
-    assert actual_message == expected_message
-
-
-@mock_sns()
-@mock_sqs()
-@mock_ses()
-def test_send_expiration_notification_both_disabled():
-    from lemur.notifications.messaging import send_expiration_notifications
-
-    topic_arn, sqs_client, queue_url = create_and_subscribe_to_topic()
-    prepare_test()
-
-    assert send_expiration_notifications([], ["aws-sns", "email-notification"]) == (
-        0,
-        0,
-    )
-
-    received_messages = sqs_client.receive_message(QueueUrl=queue_url)
-    assert "Messages" not in received_messages
-
-
 def prepare_test():
-    verify_sender_email()  # emails are sent to owner and security; SNS only used for configured notification
 
     # set all existing notifications to disabled so we don't have multiple conflicting in the tests
     for prior_notification in service.get_all():
@@ -246,25 +196,3 @@ def prepare_test():
     certificate.notifications.append(notification)
 
     return notification, certificate
-
-
-# Currently disabled as the SNS plugin doesn't support this type of notification
-# def test_send_rotation_notification(endpoint, source_plugin):
-#     from lemur.notifications.messaging import send_rotation_notification
-#     from lemur.deployment.service import rotate_certificate
-#
-#     notification = NotificationFactory(plugin_name="aws-sns")
-#     notification.options = get_options()
-#
-#     new_certificate = CertificateFactory()
-#     rotate_certificate(endpoint, new_certificate)
-#     assert endpoint.certificate == new_certificate
-#
-#     assert send_rotation_notification(new_certificate)
-
-
-# Currently disabled as the SNS plugin doesn't support this type of notification
-# def test_send_pending_failure_notification(user, pending_certificate, async_issuer_plugin):
-#     from lemur.notifications.messaging import send_pending_failure_notification
-#
-#     assert send_pending_failure_notification(pending_certificate)

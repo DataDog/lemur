@@ -29,7 +29,6 @@ from lemur import database
 from lemur.users import service as user_service
 from lemur.roles import service as role_service
 from lemur.policies import service as policy_service
-from lemur.notifications import service as notification_service
 
 from lemur.common.utils import validate_conf
 
@@ -62,7 +61,7 @@ migrate = Migrate(create_app)
 fips.instance.must_enable_fips_if_needed()
 
 REQUIRED_VARIABLES = [
-    "LEMUR_SECURITY_TEAM_EMAIL",
+    "LEMUR_DEFAULT_OWNER",
     "LEMUR_DEFAULT_ORGANIZATIONAL_UNIT",
     "LEMUR_DEFAULT_ORGANIZATION",
     "LEMUR_DEFAULT_LOCATION",
@@ -103,10 +102,11 @@ OAUTH_STATE_TOKEN_SECRET = {oauth_state_token_secret}
 # List of domain regular expressions that non-admin users can issue
 LEMUR_ALLOWED_DOMAINS = []
 
-# Mail Server
+# Owner assigned to certificates imported without one (e.g. discovered by source sync)
+LEMUR_DEFAULT_OWNER = ''
 
-LEMUR_EMAIL = ''
-LEMUR_SECURITY_TEAM_EMAIL = []
+# Daily Slack digest (Slack incoming webhook URL); the digest is skipped when unset
+LEMUR_SLACK_DIGEST_WEBHOOK = ''
 
 # Certificate Defaults
 
@@ -261,26 +261,6 @@ class InitializeApp(Command):
             sys.stdout.write(
                 "[-] Default user has already been created, skipping...!\n"
             )
-
-        intervals = current_app.config.get(
-            "LEMUR_DEFAULT_EXPIRATION_NOTIFICATION_INTERVALS", []
-        )
-        sys.stdout.write(
-            "[!] Creating {num} notifications for {intervals} days as specified by LEMUR_DEFAULT_EXPIRATION_NOTIFICATION_INTERVALS\n".format(
-                num=len(intervals), intervals=",".join([str(x) for x in intervals])
-            )
-        )
-
-        recipients = current_app.config.get("LEMUR_SECURITY_TEAM_EMAIL")
-        sys.stdout.write("[+] Creating expiration email notifications!\n")
-        sys.stdout.write(
-            "[!] Using {0} as specified by LEMUR_SECURITY_TEAM_EMAIL for notifications\n".format(
-                recipients
-            )
-        )
-        notification_service.create_default_expiration_notifications(
-            "DEFAULT_SECURITY", recipients=recipients
-        )
 
         policy_service.update_default_rotation_policy()
         sys.stdout.write("[/] Done!\n")

@@ -41,7 +41,6 @@ from lemur.domains.models import Domain
 from lemur.domains.service import is_authorized_for_domain
 from lemur.endpoints import service as endpoint_service
 from lemur.extensions import metrics, signals
-from lemur.notifications.messaging import send_revocation_notification
 from lemur.notifications.models import Notification
 from lemur.pending_certificates.models import PendingCertificate
 from lemur.plugins.base import plugins
@@ -512,7 +511,7 @@ def import_certificate(**kwargs):
     :param kwargs:
     """
     if not kwargs.get("owner"):
-        kwargs["owner"] = current_app.config.get("LEMUR_SECURITY_TEAM_EMAIL")[0]
+        kwargs["owner"] = current_app.config.get("LEMUR_DEFAULT_OWNER")
 
     return upload(**kwargs)
 
@@ -1190,24 +1189,14 @@ def revoke(certificate, reason):
 def cleanup_after_revoke(certificate):
     """
     Perform the needed cleanup for a revoked certificate. This includes -
-    1. Notify (if enabled)
-    2. Disabling notification
-    3. Disabling auto-rotation
-    4. Update certificate status to 'revoked'
-    5. Remove from AWS
+    1. Disabling notification
+    2. Disabling auto-rotation
+    3. Update certificate status to 'revoked'
+    4. Remove from AWS
+    The revocation is reported in the next daily Slack digest.
     :param certificate: Certificate object to modify and update in DB
     :return: None
     """
-    try:
-        if certificate.notify:
-            send_revocation_notification(certificate)
-    except Exception:
-        capture_exception()
-        current_app.logger.warn(
-            f"Error sending revocation notification for certificate: {certificate.name}",
-            exc_info=True,
-        )
-
     certificate.notify = False
     certificate.rotation = False
     certificate.status = "revoked"

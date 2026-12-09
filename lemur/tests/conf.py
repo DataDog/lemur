@@ -57,12 +57,7 @@ LEMUR_ALLOWED_DOMAINS = [
     r"^example\d+\.long\.com$",
 ]
 
-# Mail Server
-
-# Lemur currently only supports SES for sending email, this address
-# needs to be verified
-LEMUR_EMAIL = "lemur@example.com"
-LEMUR_SECURITY_TEAM_EMAIL = ["security@example.com"]
+LEMUR_DEFAULT_OWNER = "security@example.com"
 
 LEMUR_HOSTNAME = "lemur.example.com"
 
@@ -83,8 +78,6 @@ LEMUR_ALLOW_WEEKEND_EXPIRATION = False
 # needed for test_certificates
 LEMUR_PORTS_FOR_DEPLOYED_CERTIFICATE_CHECK = [443, 65521, 65522, 65523, 65524]
 
-# needed for test_messaging
-LEMUR_REISSUE_NOTIFICATION_EXCLUDED_DESTINATIONS = ["excluded-destination"]
 
 # Database
 
@@ -246,7 +239,6 @@ LDAP_DEFAULT_ROLE = "role1"
 ALLOW_CERT_DELETION = True
 
 # Use test notification plugin so app creation succeeds without entry-point plugins
-LEMUR_DEFAULT_NOTIFICATION_PLUGIN = "test-notification"
 if TESTING:
     from lemur.plugins.base import register
     from lemur.tests.plugins.notification_plugin import TestNotificationPlugin

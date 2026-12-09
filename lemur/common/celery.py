@@ -43,12 +43,6 @@ from lemur.extensions import metrics
 from lemur.factory import create_app, json_log_formatter
 from lemur import fips
 from lemur.notifications import cli as cli_notification
-
-from lemur.notifications.messaging import (
-    send_pending_failure_notification,
-    send_reissue_no_endpoints_notification,
-    send_reissue_failed_notification,
-)
 from lemur.pending_certificates import service as pending_certificate_service
 from lemur.plugins.base import plugins
 from lemur.sources.cli import clean, sync, validate_sources
@@ -381,7 +375,7 @@ def fetch_acme_cert(id, notify_reissue_cert_id=None):
 
     Args:
         id: an id of a PendingCertificate
-        notify_reissue_cert_id: ID of existing Certificate to use for reissue notifications, if supplied
+        notify_reissue_cert_id: unused, kept so tasks queued by older releases still run
     """
     task_id = None
     if celery_app.current_task:
@@ -442,9 +436,6 @@ def fetch_acme_cert(id, notify_reissue_cert_id=None):
             pending_certificate_service.update(
                 cert.get("pending_cert").id, resolved=True
             )
-            if notify_reissue_cert_id is not None:
-                notify_reissue_cert = certificate_service.get(notify_reissue_cert_id)
-                send_reissue_no_endpoints_notification(notify_reissue_cert, final_cert)
             # add metrics to metrics extension
             new += 1
         else:
@@ -470,11 +461,6 @@ def fetch_acme_cert(id, notify_reissue_cert_id=None):
             error_log["message"] = (
                 "ACME issuance failed; marked pending certificate resolved without issuing a certificate."
             )
-            send_pending_failure_notification(
-                pending_cert, notify_owner=pending_cert.notify
-            )
-            if notify_reissue_cert_id is not None:
-                send_reissue_failed_notification(pending_cert)
             pending_certificate_service.update(
                 cert.get("pending_cert").id, resolved=True
             )
@@ -930,10 +916,10 @@ def notify_expirations():
     return log_data
 
 
-@celery_app.task(soft_time_limit=3600)
-def notify_authority_expirations():
+@celery_app.task(soft_time_limit=600)
+def send_daily_digest():
     """
-    This celery task notifies about expiring certificate authority certs
+    This celery task posts the daily Slack digest of expiring, issued, revoked and failed certificates.
     :return:
     """
     function = f"{__name__}.{sys._getframe().f_code.co_name}"
@@ -943,7 +929,7 @@ def notify_authority_expirations():
 
     log_data = {
         "function": function,
-        "message": "notify for certificate authority cert expiration",
+        "message": "send daily Slack digest",
         "task_id": task_id,
     }
 
@@ -954,47 +940,9 @@ def notify_authority_expirations():
 
     current_app.logger.debug(log_data)
     try:
-        cli_notification.authority_expirations()
+        cli_notification.digest()
     except SoftTimeLimitExceeded:
-        log_data["message"] = "Authority expiration notifications timed out; delivery may be partial."
-        current_app.logger.error(log_data)
-        capture_exception()
-        metrics.send("celery.timeout", "counter", 1, metric_tags={"function": function})
-        return
-
-    metrics.send(f"{function}.success", "counter", 1)
-    return log_data
-
-
-@celery_app.task(soft_time_limit=3600)
-def send_security_expiration_summary():
-    """
-    This celery task sends a summary about expiring certificates to the security team.
-    :return:
-    """
-    function = f"{__name__}.{sys._getframe().f_code.co_name}"
-    task_id = None
-    if celery_app.current_task:
-        task_id = celery_app.current_task.request.id
-
-    log_data = {
-        "function": function,
-        "message": "send summary for certificate expiration",
-        "task_id": task_id,
-    }
-
-    if task_id and is_task_active(function, task_id, None):
-        log_data["message"] = "Skipping task: Task is already active"
-        current_app.logger.debug(log_data)
-        return
-
-    current_app.logger.debug(log_data)
-    try:
-        cli_notification.security_expiration_summary(
-            current_app.config.get("EXCLUDE_CN_FROM_NOTIFICATION", [])
-        )
-    except SoftTimeLimitExceeded:
-        log_data["message"] = "Security expiration summary timed out; delivery may be partial."
+        log_data["message"] = "Daily Slack digest timed out; it was not sent."
         current_app.logger.error(log_data)
         capture_exception()
         metrics.send("celery.timeout", "counter", 1, metric_tags={"function": function})
@@ -1133,44 +1081,6 @@ def disable_rotation_of_duplicate_certificates():
         return
 
     metrics.send(f"{function}.success", "counter", 1)
-
-
-@celery_app.task(soft_time_limit=3600)
-def notify_expiring_deployed_certificates():
-    """
-    This celery task attempts to find any certificates that are expiring soon but are still deployed,
-    and notifies the security team.
-    """
-    function = f"{__name__}.{sys._getframe().f_code.co_name}"
-    task_id = None
-    if celery_app.current_task:
-        task_id = celery_app.current_task.request.id
-
-    log_data = {
-        "function": function,
-        "message": "notify expiring deployed certificates",
-        "task_id": task_id,
-    }
-
-    if task_id and is_task_active(function, task_id, None):
-        log_data["message"] = "Skipping task: Task is already active"
-        current_app.logger.debug(log_data)
-        return
-
-    current_app.logger.debug(log_data)
-    try:
-        cli_notification.notify_expiring_deployed_certificates(
-            current_app.config.get("EXCLUDE_CN_FROM_NOTIFICATION", [])
-        )
-    except SoftTimeLimitExceeded:
-        log_data["message"] = "Deployed certificate expiration notifications timed out; delivery may be partial."
-        current_app.logger.error(log_data)
-        capture_exception()
-        metrics.send("celery.timeout", "counter", 1, metric_tags={"function": function})
-        return
-
-    metrics.send(f"{function}.success", "counter", 1)
-    return log_data
 
 
 @celery_app.task(soft_time_limit=10800)  # 3 hours

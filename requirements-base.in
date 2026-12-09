@@ -21,7 +21,6 @@ dnspython3
 dyn
 Flask-Bcrypt
 Flask-Limiter
-Flask-Mail
 Flask-Migrate
 Flask-Principal
 Flask-RESTful

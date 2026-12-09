@@ -6,19 +6,13 @@
 .. moduleauthor:: Kevin Glisson <kglisson@netflix.com>
 """
 
-from flask import current_app
 from flask_script import Manager
 from sentry_sdk import capture_exception
 
-from lemur.certificates.service import get_expiring_deployed_certificates
 from lemur.constants import SUCCESS_METRIC_STATUS, FAILURE_METRIC_STATUS
 from lemur.extensions import metrics
-from lemur.notifications.messaging import (
-    send_expiration_notifications,
-    send_expiring_deployed_certificate_notifications,
-)
-from lemur.notifications.messaging import send_authority_expiration_notifications
-from lemur.notifications.messaging import send_security_expiration_summary
+from lemur.notifications.digest import send_daily_digest
+from lemur.notifications.messaging import send_expiration_notifications
 
 manager = Manager(usage="Handles notification related tasks.")
 
@@ -54,11 +48,8 @@ def expirations(exclude, disabled_notification_plugins):
     status = FAILURE_METRIC_STATUS
     try:
         print("Starting to notify subscribers about expiring certificates!")
-        disable_security_team_emails = current_app.config.get(
-            "LEMUR_DISABLE_SECURITY_TEAM_EXPIRATION_EMAILS", False
-        )
         success, failed = send_expiration_notifications(
-            exclude, disabled_notification_plugins, disable_security_team_emails
+            exclude, disabled_notification_plugins
         )
         print(
             f"Finished notifying subscribers about expiring certificates! Sent: {success} Failed: {failed}"
@@ -72,85 +63,21 @@ def expirations(exclude, disabled_notification_plugins):
     )
 
 
-def authority_expirations():
+@manager.command
+def digest():
     """
-    Runs Lemur's notification engine, that looks for expiring certificate authority certificates and sends
-    notifications out to the security team and owner.
-
-    :return:
+    Posts the daily Slack digest of expiring, issued, revoked and failed certificates
+    to LEMUR_SLACK_DIGEST_WEBHOOK.
     """
     status = FAILURE_METRIC_STATUS
     try:
-        print(
-            "Starting to notify subscribers about expiring certificate authority certificates!"
-        )
-        success, failed = send_authority_expiration_notifications()
-        print(
-            "Finished notifying subscribers about expiring certificate authority certificates! "
-            f"Sent: {success} Failed: {failed}"
-        )
+        sent = send_daily_digest()
+        print(f"Daily Slack digest {'sent' if sent else 'skipped: no webhook configured'}")
         status = SUCCESS_METRIC_STATUS
-    except Exception as e:
-        capture_exception()
-
-    metrics.send(
-        "authority_expiration_notification_job",
-        "counter",
-        1,
-        metric_tags={"status": status},
-    )
-
-
-def security_expiration_summary(exclude):
-    """
-    Sends a summary email with info on all expiring certs (that match the configured expiry intervals).
-
-    :return:
-    """
-    status = FAILURE_METRIC_STATUS
-    try:
-        print("Starting to notify security team about expiring certificates!")
-        success = send_security_expiration_summary(exclude)
-        print(
-            f"Finished notifying security team about expiring certificates! Success: {success}"
-        )
-        if success:
-            status = SUCCESS_METRIC_STATUS
     except Exception:
         capture_exception()
-
-    metrics.send(
-        "security_expiration_notification_job",
-        "counter",
-        1,
-        metric_tags={"status": status},
-    )
-
-
-def notify_expiring_deployed_certificates(exclude):
-    """
-    Attempt to find any certificates that are expiring soon but are still deployed, and notify the certificate owner.
-    This information is retrieved from the database, and is based on the previous run of
-    identify_expiring_deployed_certificates.
-    """
-    status = FAILURE_METRIC_STATUS
-    try:
-        print(
-            "Starting to notify owners about certificates that are expiring but still deployed!"
+        raise
+    finally:
+        metrics.send(
+            "daily_digest_job", "counter", 1, metric_tags={"status": status}
         )
-        certificates = get_expiring_deployed_certificates(exclude).items()
-        success = send_expiring_deployed_certificate_notifications(certificates)
-        print(
-            f"Finished notifying owners about certificates that are expiring but still deployed! Success: {success}"
-        )
-        if success:
-            status = SUCCESS_METRIC_STATUS
-    except Exception:
-        capture_exception()
-
-    metrics.send(
-        "notify_expiring_deployed_certificates_job",
-        "counter",
-        1,
-        metric_tags={"status": status},
-    )

@@ -65,7 +65,6 @@ def _run_fetch_acme_cert(pc, last_error):
         patch("lemur.common.celery.get_authority", return_value=authority),
         patch("lemur.common.celery.plugins.get", return_value=plugin),
         patch("lemur.common.celery.pending_certificate_service.get", return_value=pc),
-        patch("lemur.common.celery.send_pending_failure_notification"),
         patch("lemur.common.celery.pending_certificate_service.update"),
         patch("lemur.common.celery.pending_certificate_service.increment_attempt"),
         patch("lemur.common.celery.fetch_acme_cert.delay"),
@@ -79,9 +78,9 @@ def _run_fetch_acme_cert(pc, last_error):
 
     return {
         "get_authority": started[1],
-        "update": started[5],
-        "increment_attempt": started[6],
-        "delay": started[7],
+        "update": started[4],
+        "increment_attempt": started[5],
+        "delay": started[6],
     }
 
 

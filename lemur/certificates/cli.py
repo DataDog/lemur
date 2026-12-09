@@ -43,11 +43,6 @@ from lemur.deployment import service as deployment_service
 from lemur.domains.models import Domain
 from lemur.endpoints import service as endpoint_service
 from lemur.extensions import metrics
-from lemur.notifications.messaging import (
-    send_rotation_notification,
-    send_reissue_no_endpoints_notification,
-    send_reissue_failed_notification,
-)
 from lemur.plugins.base import plugins
 from sqlalchemy.orm.exc import MultipleResultsFound
 
@@ -156,9 +151,6 @@ def request_rotation(endpoint, old_certificate, new_certificate, message, commit
                 endpoint, old_certificate, new_certificate
             )
 
-            if message:
-                send_rotation_notification(new_certificate)
-
             status = SUCCESS_METRIC_STATUS
             current_app.logger.info(
                 "Rotated endpoint {0} from certificate {1} to {2}".format(
@@ -220,10 +212,6 @@ def request_reissue(certificate, notify, commit):
         if commit:
             new_cert = reissue_certificate(certificate, notify=notify, replace=True)
             print("[+] New certificate named: {0}".format(new_cert.name))
-            if notify and isinstance(
-                new_cert, Certificate
-            ):  # let celery handle PendingCertificates
-                send_reissue_no_endpoints_notification(certificate, new_cert)
 
         status = SUCCESS_METRIC_STATUS
 
@@ -233,8 +221,6 @@ def request_reissue(certificate, notify, commit):
             f"Error reissuing certificate: {certificate.name}", exc_info=True
         )
         print(f"[!] Failed to reissue certificate: {certificate.name}. Reason: {e}")
-        if notify:
-            send_reissue_failed_notification(certificate)
 
     metrics.send(
         "certificate_reissue",

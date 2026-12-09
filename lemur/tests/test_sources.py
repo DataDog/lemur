@@ -38,7 +38,7 @@ def test_create_certificate(user, source):
     }
 
     cert = certificate_create(data, source)
-    assert cert.notifications
+    assert cert.notifications == []  # no default email notifications
 
 
 def test_sync_endpoints(session):

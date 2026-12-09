@@ -28,7 +28,6 @@ from lemur.constants import CERTIFICATE_KEY_TYPES, CRLReason
 from lemur.destinations.schemas import DestinationNestedOutputSchema
 from lemur.dns_providers.schemas import DnsProvidersNestedOutputSchema
 from lemur.domains.schemas import DomainNestedOutputSchema
-from lemur.notifications import service as notification_service
 from lemur.notifications.schemas import NotificationNestedOutputSchema
 from lemur.policies.schemas import RotationPolicyNestedOutputSchema
 from lemur.roles import service as roles_service
@@ -78,24 +77,7 @@ class CertificateSchema(LemurInputSchema):
 
 
 class CertificateCreationSchema(CertificateSchema):
-    @post_load
-    def default_notification(self, data):
-        if not data["notifications"]:
-            data[
-                "notifications"
-            ] += notification_service.create_default_expiration_notifications(
-                "DEFAULT_{0}".format(data["owner"].split("@")[0].upper()),
-                [data["owner"]],
-            )
-
-            data[
-                "notifications"
-            ] += notification_service.create_default_expiration_notifications(
-                "DEFAULT_SECURITY",
-                current_app.config.get("LEMUR_SECURITY_TEAM_EMAIL"),
-                current_app.config.get("LEMUR_SECURITY_TEAM_EMAIL_INTERVALS", None),
-            )
-        return data
+    pass
 
 
 class CertificateInputSchema(CertificateCreationSchema):
@@ -258,35 +240,6 @@ class CertificateEditInputSchema(CertificateSchema):
                 data["roles"].append(owner_role_dict)
             else:
                 data["roles"] = [owner_role_dict]
-
-        return data
-
-    @post_load
-    def enforce_notifications(self, data):
-        """
-        Add default notification for current owner if none exist.
-        This ensures that the default notifications are added in the event of owner change.
-        Old owner notifications are retained unless explicitly removed later in the code path.
-        :param data:
-        :return:
-        """
-        if data.get("owner"):
-            notification_name = "DEFAULT_{0}".format(
-                data["owner"].split("@")[0].upper()
-            )
-
-            # Even if one default role exists, return
-            # This allows a User to remove unwanted default notification for current owner
-            if any(
-                n.label.startswith(notification_name) for n in data["notifications"]
-            ):
-                return data
-
-            data[
-                "notifications"
-            ] += notification_service.create_default_expiration_notifications(
-                notification_name, [data["owner"]]
-            )
 
         return data
 

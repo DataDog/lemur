@@ -122,7 +122,6 @@ blinker==1.9.0
     # via
     #   -r requirements-tests.txt
     #   flask
-    #   flask-mail
     #   flask-principal
 boto3==1.42.73
     # via
@@ -287,7 +286,6 @@ flask==2.3.3
     #   flask-bcrypt
     #   flask-cors
     #   flask-limiter
-    #   flask-mail
     #   flask-migrate
     #   flask-principal
     #   flask-restful
@@ -303,10 +301,6 @@ flask-cors==6.0.2
     #   -r requirements-docs.in
     #   -r requirements-tests.txt
 flask-limiter==4.1.1
-    # via
-    #   -r requirements-docs.in
-    #   -r requirements-tests.txt
-flask-mail==0.10.0
     # via
     #   -r requirements-docs.in
     #   -r requirements-tests.txt
