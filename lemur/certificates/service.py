@@ -551,11 +551,9 @@ def upload_saved_renewal(cert, destinations):
             capture_exception()
             failed.append((dest_id, dest_label))
             current_app.logger.exception(
-                f"Certificate ID {cert_id} was saved, but delivery to destination "
-                f"{dest_label} (ID {dest_id}) failed, so it was left unattached: {error}. "
-                "Remaining destinations are still being attempted. Retry delivery by "
-                "manually reattaching this saved certificate to the failed destination; "
-                "do not reissue it. Source sync is not a delivery retry."
+                f"Delivery of certificate ID {cert_id} to {dest_label} (ID {dest_id}) "
+                f"failed: {error}. The upload may still have reached the destination. "
+                "Retry by reattaching this certificate; do not reissue it."
             )
     if failed:
         metrics.send(
@@ -565,9 +563,9 @@ def upload_saved_renewal(cert, destinations):
             metric_tags={"certificate": cert.name},
         )
         current_app.logger.error(
-            f"Certificate ID {cert_id} ({cert.name}) is missing "
-            f"{len(failed)} of {len(destinations)} destinations after delivery "
-            f"failures: {', '.join(f'{label} (ID {i})' for i, label in failed)}."
+            f"Certificate ID {cert_id} ({cert.name}) is not attached to "
+            f"{len(failed)} of {len(destinations)} destinations: "
+            f"{', '.join(f'{label} (ID {i})' for i, label in failed)}."
         )
     return failed
 
