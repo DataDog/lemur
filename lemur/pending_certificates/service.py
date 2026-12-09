@@ -139,7 +139,7 @@ def create_certificate(pending_certificate, certificate, user):
         del data["name"]
     data["creator"] = creator
 
-    deferred_destinations = certificate_service.defer_acm_renewal_destinations(data)
+    deferred_destinations = certificate_service.defer_destinations(data)
     cert = certificate_service.import_certificate(**data)
     if deferred_destinations:
         # Issuance is complete even if delivery fails. Do not recreate it next pass.

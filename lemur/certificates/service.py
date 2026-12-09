@@ -517,49 +517,57 @@ def import_certificate(**kwargs):
     return upload(**kwargs)
 
 
-def defer_acm_renewal_destinations(data):
-    """Keep live ACM updates out of certificate construction until it is committed."""
-    destinations = data.get("destinations", [])
-    if (
-        data.get("body")
-        and data.get("replaces")
-        and any(
-            destination.plugin_name == "aws-acm-destination"
-            for destination in destinations
-        )
-    ):
-        return list(data.pop("destinations"))
+def defer_destinations(data):
+    """Pop a renewal's destinations so they are delivered after it is saved.
+
+    Uploading while building a replacement lets one failure skip the remaining
+    destinations and leave the replacement in the session. Certificates without
+    a predecessor keep uploading during construction, so a failed upload fails
+    the request and the certificate is not stored.
+    """
+    if data.get("body") and data.get("replaces"):
+        return list(data.pop("destinations", None) or [])
     return []
 
 
 def upload_saved_renewal(cert, destinations):
-    """Commit successful deliveries individually; leave failures for manual retry."""
+    """Attach each destination to a saved certificate, one commit per destination.
+
+    A failed upload leaves that destination unattached and does not stop the
+    others. Retry by reattaching the same certificate manually.
+    """
     if not destinations:
-        return
+        return []
     cert_id = cert.id
-    # Cache these before a rollback expires the ORM objects.
-    destination_details = [(dest.id, dest.label) for dest in destinations]
-    for index, destination in enumerate(destinations):
+    failed = []
+    for destination in destinations:
+        # Cache before a rollback expires the ORM object.
+        dest_id, dest_label = destination.id, destination.label
         try:
             cert.destinations.append(destination)
             database.commit()
         except Exception as error:
             database.rollback()
-            remaining = ", ".join(
-                f"{label} (ID {dest_id})"
-                for dest_id, label in destination_details[index:]
+            capture_exception()
+            failed.append((dest_id, dest_label))
+            current_app.logger.exception(
+                f"Delivery of certificate ID {cert_id} to {dest_label} (ID {dest_id}) "
+                f"failed: {error}. The upload may still have reached the destination. "
+                "Retry by reattaching this certificate; do not reissue it."
             )
-            message = (
-                f"Renewal certificate ID {cert_id} was saved, but destination delivery "
-                f"failed at {destination_details[index][1]} "
-                f"(ID {destination_details[index][0]}). "
-                f"Retry by attaching these failed or unattempted destinations to the "
-                f"saved certificate: {remaining}. Do not reissue another certificate. "
-                "A remote upload may already have succeeded; retry using this same "
-                "certificate. Delivery will not be retried automatically."
-            )
-            current_app.logger.exception(message)
-            raise RuntimeError(message) from error
+    if failed:
+        metrics.send(
+            "certificate_destination_attach_failed",
+            "counter",
+            len(failed),
+            metric_tags={"certificate": cert.name},
+        )
+        current_app.logger.error(
+            f"Certificate ID {cert_id} ({cert.name}) is not attached to "
+            f"{len(failed)} of {len(destinations)} destinations: "
+            f"{', '.join(f'{label} (ID {i})' for i, label in failed)}."
+        )
+    return failed
 
 
 def upload(**kwargs):
@@ -572,7 +580,7 @@ def upload(**kwargs):
         kwargs["roles"] = []
     kwargs["roles"] += [role for role in roles if role not in kwargs["roles"]]
 
-    deferred_destinations = defer_acm_renewal_destinations(kwargs)
+    deferred_destinations = defer_destinations(kwargs)
     cert = Certificate(**kwargs)
     cert.authority = kwargs.get("authority")
     cert = database.create(cert)
@@ -652,7 +660,7 @@ def create(**kwargs):
     else:
         kwargs["roles"] = roles
 
-    deferred_destinations = defer_acm_renewal_destinations(kwargs)
+    deferred_destinations = defer_destinations(kwargs)
     if cert_body:
         cert = Certificate(**kwargs)
         kwargs["creator"].certificates.append(cert)
