@@ -35,7 +35,7 @@ azure-core==1.41.0
     #   azure-keyvault-secrets
     #   azure-mgmt-core
     #   msrest
-azure-identity==1.27.0
+azure-identity==1.27.1
     # via -r requirements-datadog.in
 azure-keyvault==4.2.0
     # via -r requirements-datadog.in
@@ -55,11 +55,11 @@ azure-mgmt-core==1.6.0
     #   azure-mgmt-subscription
 azure-mgmt-dns==9.0.0
     # via -r requirements-datadog.in
-azure-mgmt-network==33.1.0
+azure-mgmt-network==33.2.0
     # via -r requirements-datadog.in
 azure-mgmt-subscription==3.1.1
     # via -r requirements-datadog.in
-bcrypt==5.0.0
+bcrypt==5.1.0
     # via
     #   flask-bcrypt
     #   paramiko
@@ -70,9 +70,9 @@ blinker==1.9.0
     #   flask
     #   flask-mail
     #   flask-principal
-boto3==1.44.3
+boto3==1.44.19
     # via -r requirements-base.in
-botocore==1.44.3
+botocore==1.44.19
     # via
     #   -r requirements-base.in
     #   boto3
@@ -83,7 +83,7 @@ cert-manager==4.0.0
     # via -r requirements-datadog.in
 certbot==5.7.0
     # via -r requirements-base.in
-certifi==2026.10.23
+certifi==2026.11.20
     # via
     #   -r requirements-base.in
     #   -r requirements-datadog.in
@@ -98,7 +98,7 @@ cffi==2.1.1
     # via
     #   cryptography
     #   pynacl
-charset-normalizer==3.5.2
+charset-normalizer==3.5.3
     # via requests
 click==8.5.1
     # via
@@ -113,9 +113,9 @@ click-plugins==1.1.1.2
     # via celery
 click-repl==0.4.1
     # via celery
-cloudflare==5.10.0
+cloudflare==5.11.0
     # via -r requirements-base.in
-configargparse==1.10.0
+configargparse==1.10.2
     # via certbot
 configobj==5.0.9
     # via certbot
@@ -185,18 +185,18 @@ flask-sqlalchemy==2.5.1
     #   flask-migrate
 future==1.0.0
     # via -r requirements-base.in
-google-api-core==2.44.0
+google-api-core==2.45.0
     # via
     #   google-cloud-compute
     #   google-cloud-core
     #   google-cloud-private-ca
-google-auth==2.62.2
+google-auth==2.63.3
     # via
     #   google-api-core
     #   google-cloud-compute
     #   google-cloud-core
     #   google-cloud-private-ca
-google-cloud-compute==1.58.0
+google-cloud-compute==1.59.0
     # via -r requirements-datadog.in
 google-cloud-core==2.8.0
     # via google-cloud-dns
@@ -211,7 +211,7 @@ googleapis-common-protos==1.76.0
     #   grpcio-status
 grpc-google-iam-v1==0.14.6
     # via google-cloud-private-ca
-grpcio==1.85.2.post152999004+dd.repackaging.152999004
+grpcio==1.86.0
     # via
     #   google-api-core
     #   google-cloud-compute
@@ -219,7 +219,7 @@ grpcio==1.85.2.post152999004+dd.repackaging.152999004
     #   googleapis-common-protos
     #   grpc-google-iam-v1
     #   grpcio-status
-grpcio-status==1.85.1
+grpcio-status==1.86.0
     # via google-api-core
 gunicorn==27.0.1
     # via -r requirements-base.in
@@ -229,18 +229,18 @@ h11==0.16.0
     #   httpcore
 httpcore==1.0.9
     # via httpx
-httpx==0.28.1
+httpx==0.29.0
     # via cloudflare
 hvac==2.4.0
     # via -r requirements-base.in
-idna==3.20
+idna==3.21
     # via
     #   anyio
     #   httpx
     #   requests
 importlib-metadata==8.5.0
     # via -r requirements-datadog.in
-inflection==0.5.1
+inflection==0.6.1
     # via -r requirements-base.in
 invoke==3.0.3
     # via paramiko
@@ -306,7 +306,7 @@ ndg-httpsclient==0.5.1
     # via -r requirements-base.in
 oauthlib==4.0.1
     # via requests-oauthlib
-opentelemetry-api==1.45.2
+opentelemetry-api==1.46.1
     # via google-api-core
 ordered-set==4.1.0
     # via flask-limiter
@@ -318,7 +318,7 @@ paramiko==5.1.0
     # via -r requirements-base.in
 parsedatetime==2.6
     # via certbot
-pem==23.1.0
+pem==26.1.0
     # via -r requirements-base.in
 prompt-toolkit==3.0.53
     # via click-repl
@@ -354,9 +354,9 @@ pycparser==3.12
     # via cffi
 pycryptodomex==3.24.2
     # via pyjks
-pydantic==2.14.3
+pydantic==2.14.4
     # via cloudflare
-pydantic-core==2.50.4
+pydantic-core==2.50.5
     # via pydantic
 pyjks==20.0.0
     # via -r requirements-base.in
@@ -371,11 +371,11 @@ pyopenssl==25.1.0
     #   -r requirements-base.in
     #   acme
     #   ndg-httpsclient
-pyrfc3339==2.1.1
+pyrfc3339==2.1.2
     # via
     #   acme
     #   certbot
-pyspnego==0.12.4
+pyspnego==0.13.0
     # via requests-ntlm
 python-dateutil==2.9.0.post0
     # via
@@ -392,9 +392,9 @@ python-ldap==3.4.8
     #   -r requirements-datadog.in
 pytz==2026.6
     # via flask-restful
-pyyaml==6.0.3
+pyyaml==6.0.4
     # via -r requirements-base.in
-redis==8.1.0
+redis==8.2.0
     # via
     #   -r requirements-base.in
     #   kombu
@@ -419,7 +419,7 @@ retrying==1.4.2
     # via -r requirements-base.in
 s3transfer==0.19.3
     # via boto3
-sentry-sdk==2.75.0
+sentry-sdk==3.0.2
     # via -r requirements-base.in
 simplejson==4.3.0
     # via -r requirements-datadog.in
@@ -447,7 +447,7 @@ toml==0.10.2
     # via cert-manager
 twofish==0.3.0
     # via pyjks
-types-protobuf==7.35.1.20260906
+types-protobuf==7.35.1.20261122
     # via -r requirements-base.in
 typing-extensions==4.16.0
     # via
@@ -489,7 +489,7 @@ vine==5.1.0
     #   amqp
     #   celery
     #   kombu
-wcwidth==0.9.4
+wcwidth==0.9.6
     # via prompt-toolkit
 werkzeug==3.1.9
     # via
@@ -498,7 +498,7 @@ werkzeug==3.1.9
     #   flask-cors
 wrapt==2.5.2
     # via deprecated
-xmltodict==1.0.4
+xmltodict==1.0.6
     # via -r requirements-base.in
 zipp==4.1.2
     # via importlib-metadata
