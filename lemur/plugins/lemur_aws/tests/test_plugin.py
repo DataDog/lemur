@@ -334,3 +334,99 @@ def test_replace_sni_certificate_uses_old_certificate_path(app):
             }
         ],
     )
+
+
+def _aws_source_options(endpoint_type):
+    from copy import deepcopy
+    from lemur.plugins.base import plugins
+    from lemur.plugins.utils import set_plugin_option
+
+    options = deepcopy(plugins.get("aws-source").options)
+    set_plugin_option("accountNumber", "123456789012", options)
+    set_plugin_option("endpointType", endpoint_type, options)
+    return options
+
+
+@pytest.mark.parametrize(
+    "endpoint_type,expected",
+    [
+        (None, ["lb", "distribution"]),
+        ("elb", ["lb"]),
+        ("cloudfront", ["distribution"]),
+        ("all", ["lb", "distribution"]),
+        ("none", []),
+    ],
+)
+def test_get_endpoints_dispatches_on_endpoint_type(app, endpoint_type, expected):
+    from lemur.plugins.lemur_aws.plugin import AWSSourcePlugin
+
+    source = AWSSourcePlugin()
+    with (
+        mock.patch.object(source, "get_load_balancers", return_value=["lb"]),
+        mock.patch.object(source, "get_distributions", return_value=["distribution"]),
+    ):
+        assert source.get_endpoints(_aws_source_options(endpoint_type)) == expected
+
+
+@pytest.mark.parametrize("endpoint_type", ["cloudfront", "all", None])
+def test_get_endpoints_aborts_when_cloudfront_discovery_fails(app, endpoint_type):
+    from lemur.plugins.lemur_aws import plugin as aws_plugin
+
+    source = aws_plugin.AWSSourcePlugin()
+    with (
+        mock.patch.object(source, "get_load_balancers", return_value=["lb"]),
+        mock.patch.object(aws_plugin.iam, "get_certificate_id_to_arn", return_value={}),
+        mock.patch.object(
+            aws_plugin.cloudfront,
+            "get_all_distributions",
+            side_effect=RuntimeError("throttled"),
+        ),
+        mock.patch.object(aws_plugin.metrics, "send") as send,
+    ):
+        with pytest.raises(RuntimeError, match="throttled"):
+            source.get_endpoints(_aws_source_options(endpoint_type))
+
+    send.assert_called_once_with(
+        "source_sync_fail",
+        "counter",
+        1,
+        metric_tags={"source": "123456789012/cloudfront"},
+    )
+
+
+@pytest.mark.parametrize("endpoint_type", ["elb", "all", None])
+@pytest.mark.parametrize(
+    "failing_call,tag",
+    [("get_all_elbs", "classic"), ("get_all_elbs_v2", "elbv2")],
+)
+def test_get_endpoints_aborts_when_load_balancer_discovery_fails(
+    app, endpoint_type, failing_call, tag
+):
+    from lemur.plugins.lemur_aws import plugin as aws_plugin
+
+    source = aws_plugin.AWSSourcePlugin()
+    options = _aws_source_options(endpoint_type)
+    next(o for o in options if o["name"] == "regions")["value"] = "us-east-1,eu-west-1"
+    healthy = mock.Mock(return_value=[])
+    failing = mock.Mock(side_effect=RuntimeError("denied"))
+    calls = {"get_all_elbs": healthy, "get_all_elbs_v2": healthy}
+    calls[failing_call] = failing
+
+    with (
+        mock.patch.object(aws_plugin.elb, "get_all_elbs", calls["get_all_elbs"]),
+        mock.patch.object(aws_plugin.elb, "get_all_elbs_v2", calls["get_all_elbs_v2"]),
+        mock.patch.object(aws_plugin.cloudfront, "get_all_distributions", return_value=[]),
+        mock.patch.object(aws_plugin.iam, "get_certificate_id_to_arn", return_value={}),
+        mock.patch.object(aws_plugin.metrics, "send") as send,
+    ):
+        with pytest.raises(RuntimeError, match="denied"):
+            source.get_endpoints(options)
+
+    # Stops at the first failing region instead of skipping it.
+    assert failing.call_count == 1
+    send.assert_called_once_with(
+        "source_sync_fail",
+        "counter",
+        1,
+        metric_tags={"source": f"123456789012/us-east-1/{tag}"},
+    )

@@ -342,3 +342,46 @@ def test_sources_list_patch(client, token, status):
         client.patch(api.url_for(SourcesList), data={}, headers=token).status_code
         == status
     )
+
+
+def test_aws_destination_creates_source_discovering_all_endpoints(app):
+    from copy import deepcopy
+    from unittest import mock
+    from lemur.plugins.base import plugins
+    from lemur.plugins.lemur_aws.plugin import AWSDestinationPlugin, AWSSourcePlugin
+    from lemur.plugins.utils import get_plugin_option, set_plugin_option
+    from lemur.sources import service as source_service
+
+    options = deepcopy(AWSDestinationPlugin.options)
+    set_plugin_option("accountNumber", "123456789012", options)
+    set_plugin_option("path", "/cloudfront/", options)
+    destination = mock.Mock(
+        plugin_name=AWSDestinationPlugin.slug,
+        label="us7.prod.dog-aws-cloudfront",
+        description="RUM browser intake",
+        options=options,
+    )
+    plugin_by_slug = {
+        AWSDestinationPlugin.slug: AWSDestinationPlugin(),
+        AWSSourcePlugin.slug: AWSSourcePlugin(),
+    }
+
+    with (
+        mock.patch.object(plugins, "get", side_effect=lambda slug: plugin_by_slug[slug]),
+        mock.patch.object(source_service, "get_all", return_value=[]),
+        mock.patch.object(source_service, "create") as create,
+    ):
+        assert source_service.add_destination_to_sources(destination) is True
+
+    source_options = create.call_args.kwargs["options"]
+    assert create.call_args.kwargs["plugin_name"] == "aws-source"
+    assert get_plugin_option("endpointType", source_options) == "all"
+    assert get_plugin_option("accountNumber", source_options) == "123456789012"
+    assert get_plugin_option("path", source_options) == "/cloudfront/"
+
+    source = AWSSourcePlugin()
+    with (
+        mock.patch.object(source, "get_load_balancers", return_value=["lb"]),
+        mock.patch.object(source, "get_distributions", return_value=["distribution"]),
+    ):
+        assert source.get_endpoints(source_options) == ["lb", "distribution"]

@@ -590,9 +590,12 @@ def add_destination_to_sources(dst):
         plugins.get(destination_plugin.sync_as_source_name).options
     )
     for option in src_options:
-        set_plugin_option(
-            option['name'], get_plugin_option(option['name'], dst.options), src_options
-        )
+        # Store the source plugin's default for options the destination doesn't set,
+        # so a new AWS source shows endpointType "all" instead of leaving it unset.
+        value = get_plugin_option(option['name'], dst.options)
+        if value is None:
+            value = option.get('default')
+        set_plugin_option(option['name'], value, src_options)
     create(
         label=dst.label,
         plugin_name=destination_plugin.sync_as_source_name,
