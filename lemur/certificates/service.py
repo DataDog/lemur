@@ -279,10 +279,6 @@ def get_all_pending_reissue():
 
     :return:
     """
-    # Sync the "default" policy with LEMUR_DEFAULT_ROTATION_INTERVAL right before its
-    # days are used by in_rotation_window. This used to run in create_app(), but a DB
-    # query at import left a pooled connection in the celery parent that every forked
-    # pool worker inherited.
     policy_service.update_default_rotation_policy()
 
     pending = (
