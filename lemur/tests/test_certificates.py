@@ -118,6 +118,24 @@ def test_pending_reissue_uses_certificate_rotation_policy(session):
     assert short_policy_cert not in pending
 
 
+def test_pending_reissue_syncs_default_rotation_policy_first(session, app):
+    from lemur.certificates.service import get_all_pending_reissue
+    from lemur.policies.models import RotationPolicy
+    from lemur.tests.factories import CertificateFactory
+
+    configured_days = app.config["LEMUR_DEFAULT_ROTATION_INTERVAL"]
+    default_policy = RotationPolicy.query.filter_by(name="default").one()
+    default_policy.days = configured_days - 20
+    cert = CertificateFactory(rotation=True, rotation_policy=default_policy)
+    cert.not_after = arrow.utcnow().shift(days=+(configured_days - 10))
+    session.flush()
+
+    pending = get_all_pending_reissue()
+
+    assert default_policy.days == configured_days
+    assert cert in pending
+
+
 def test_get_or_increase_name(session, certificate):
     from lemur.certificates.models import get_or_increase_name
     from lemur.tests.factories import CertificateFactory

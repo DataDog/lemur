@@ -46,6 +46,7 @@ from lemur.notifications.models import Notification
 from lemur.pending_certificates.models import PendingCertificate
 from lemur.plugins.base import plugins
 from lemur.plugins.utils import get_plugin_option
+from lemur.policies import service as policy_service
 from lemur.roles import service as role_service
 from lemur.roles.models import Role
 
@@ -278,6 +279,12 @@ def get_all_pending_reissue():
 
     :return:
     """
+    # Sync the "default" policy with LEMUR_DEFAULT_ROTATION_INTERVAL right before its
+    # days are used by in_rotation_window. This used to run in create_app(), but a DB
+    # query at import left a pooled connection in the celery parent that every forked
+    # pool worker inherited.
+    policy_service.update_default_rotation_policy()
+
     pending = (
         Certificate.query.filter(Certificate.rotation == true())
         .filter(not_(Certificate.replaced.any()))

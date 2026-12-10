@@ -23,7 +23,6 @@ from celery.signals import (
     task_received,
     task_revoked,
     task_success,
-    worker_init,
     worker_ready,
 )
 from celery.worker import state as worker_state
@@ -36,12 +35,11 @@ from lemur.certificates import cli as cli_certificate
 from lemur.certificates import health as certificate_health
 from lemur.certificates import service as certificate_service
 from lemur.common.redis import RedisHandler
-from lemur.common.redis import flask_app as redis_flask_app
 from lemur.common.task_events import (
     configure_worker_logging, mark_scheduled_child, notify_task_failure,
 )
 from lemur.dns_providers import cli as cli_dns_providers
-from lemur.extensions import db, metrics
+from lemur.extensions import metrics
 from lemur.factory import create_app, json_log_formatter
 from lemur import fips
 from lemur.notifications import cli as cli_notification
@@ -131,18 +129,6 @@ def report_worker_utilization(consumer):
                 len(worker_state.active_requests) / capacity,
                 metric_tags={"worker_hostname": consumer.hostname},
             )
-
-
-@worker_init.connect
-def close_db_connections_before_fork(**kwargs):
-    # This module and lemur.common.redis each call create_app() at import, and create_app()
-    # queries the DB (default rotation policy sync), leaving an open connection in each
-    # app's engine pool. worker_init runs in the parent before the prefork pool starts, so
-    # close them here; otherwise every pool worker inherits the same SSL sockets and they
-    # corrupt them on first concurrent use.
-    for app in (flask_app, redis_flask_app):
-        with app.app_context():
-            db.engine.dispose()
 
 
 @worker_ready.connect
