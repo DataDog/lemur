@@ -279,6 +279,7 @@ def get_all_pending_reissue():
 
     :return:
     """
+    # Sync the default policy's days with config before using them.
     policy_service.update_default_rotation_policy()
 
     pending = (
