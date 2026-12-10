@@ -1182,7 +1182,5 @@ def expiration_metrics(expiry_window):
         status = FAILURE_METRIC_STATUS
         capture_exception()
         current_app.logger.exception("Error sending expiration metrics", exc_info=True)
-        # Leave the session usable for the callers' next queries.
-        database.rollback()
 
     metrics.send("expiration_metrics_job", "counter", 1, metric_tags={"status": status})
