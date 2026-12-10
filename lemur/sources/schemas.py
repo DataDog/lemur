@@ -6,7 +6,6 @@
 .. moduleauthor:: Kevin Glisson <kglisson@netflix.com>
 """
 
-from flask import has_request_context
 from marshmallow import fields, post_dump
 
 from lemur.auth.permissions import write_permission
@@ -34,7 +33,7 @@ class SourceOutputSchema(LemurOutputSchema):
     @post_dump
     def fill_object(self, data):
         if data:
-            if not has_request_context() or not write_permission.can():
+            if not write_permission.can():
                 data["options"] = redact_plugin_options(data["plugin"]["slug"], data["options"])
             data["plugin"]["pluginOptions"] = data["options"]
         return data
