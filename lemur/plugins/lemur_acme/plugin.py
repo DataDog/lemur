@@ -276,10 +276,18 @@ class ACMEIssuerPlugin(IssuerPlugin):
                         "last_error": error,
                     }
                 )
-                # Ensure DNS records get deleted
-                self.acme_dns_challenge.cleanup(
-                    entry["authorizations"], entry["acme_client"]
-                )
+                # Ensure DNS records get deleted. Use self.acme, which knows each domain's
+                # DNS providers, and don't let a cleanup failure hide the failed result above.
+                try:
+                    self.acme.cleanup_dns_challenges(
+                        entry["acme_client"], entry["authorizations"]
+                    )
+                except Exception:
+                    capture_exception()
+                    current_app.logger.error(
+                        f"Unable to clean up DNS challenges for {entry['pending_cert']}",
+                        exc_info=True,
+                    )
         return certs
 
     def create_certificate(self, csr, issuer_options):

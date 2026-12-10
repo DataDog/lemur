@@ -61,7 +61,8 @@ def get_authoritative_nameserver(domain):
         sub = s[1]
 
         query = dns.message.make_query(sub, dns.rdatatype.NS)
-        response = dns.query.udp(query, nameserver)
+        # Without a timeout this blocks forever when the nameserver is unreachable.
+        response = dns.query.udp(query, nameserver, timeout=5)
 
         rcode = response.rcode()
         if rcode != dns.rcode.NOERROR:

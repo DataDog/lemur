@@ -32,6 +32,18 @@ class TestDNSProvider(unittest.TestCase):
         self.assertFalse(dnsutil.is_valid_domain("exa mple.io"))
         self.assertFalse(dnsutil.is_valid_domain("-"))
 
+    def test_get_authoritative_nameserver_times_out(self):
+        import dns.exception
+        from unittest.mock import patch
+
+        with patch(
+            "lemur.dns_providers.util.dns.query.udp", side_effect=dns.exception.Timeout
+        ) as mock_udp:
+            with self.assertRaises(dns.exception.Timeout):
+                dnsutil.get_authoritative_nameserver("_acme-challenge.example.com")
+
+        self.assertEqual(mock_udp.call_args.kwargs["timeout"], 5)
+
 
 def test_output_schema(dns_provider):
     # no credentials using the output schema dump

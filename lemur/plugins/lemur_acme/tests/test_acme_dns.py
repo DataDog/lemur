@@ -528,3 +528,39 @@ class TestAcmeDns(unittest.TestCase):
             result[1]["cert"],
             {"body": "pem_certificate", "chain": "chain", "external_id": "2"},
         )
+
+    @patch("lemur.plugins.lemur_acme.plugin.AcmeHandler.setup_acme_client")
+    @patch("lemur.plugins.lemur_acme.plugin.authorization_service")
+    @patch("lemur.plugins.lemur_acme.acme_handlers.dns_provider_service")
+    @patch("lemur.plugins.lemur_acme.plugin.dns_provider_service")
+    @patch("lemur.plugins.lemur_acme.plugin.AcmeDnsHandler.get_authorizations")
+    @patch("lemur.plugins.lemur_acme.plugin.AcmeDnsHandler.finalize_authorizations")
+    @patch("lemur.plugins.lemur_acme.plugin.AcmeDnsHandler.cleanup_dns_challenges")
+    def test_get_ordered_certificates_failure_survives_cleanup_error(
+        self,
+        mock_cleanup_dns_challenges,
+        mock_finalize_authorizations,
+        mock_get_authorizations,
+        mock_dns_provider_service,
+        mock_dns_provider_service_p,
+        mock_authorization_service,
+        mock_acme,
+    ):
+        mock_client = Mock()
+        mock_acme.return_value = (mock_client, "")
+        mock_get_authorizations.return_value = ["authz"]
+        mock_finalize_authorizations.side_effect = RuntimeError("DNS did not propagate")
+        mock_cleanup_dns_challenges.side_effect = TypeError("cleanup failed")
+
+        mock_cert = Mock()
+        mock_cert.external_id = 1
+
+        provider = plugin.ACMEIssuerPlugin()
+        provider.get_dns_provider = Mock()
+        result = provider.get_ordered_certificates([mock_cert])
+
+        self.assertEqual(len(result), 1)
+        self.assertFalse(result[0]["cert"])
+        self.assertIs(result[0]["pending_cert"], mock_cert)
+        self.assertIn("DNS did not propagate", result[0]["last_error"])
+        mock_cleanup_dns_challenges.assert_called_once_with(mock_client, ["authz"])
