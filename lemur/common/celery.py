@@ -23,6 +23,7 @@ from celery.signals import (
     task_received,
     task_revoked,
     task_success,
+    worker_init,
     worker_ready,
 )
 from celery.worker import state as worker_state
@@ -35,6 +36,7 @@ from lemur.certificates import cli as cli_certificate
 from lemur.certificates import health as certificate_health
 from lemur.certificates import service as certificate_service
 from lemur.common.redis import RedisHandler
+from lemur.common.redis import flask_app as redis_flask_app
 from lemur.common.task_events import (
     configure_worker_logging, mark_scheduled_child, notify_task_failure,
 )
@@ -59,11 +61,6 @@ if current_app:
     flask_app = current_app._get_current_object()
 else:
     flask_app = create_app()
-    # create_app() queries the DB (default rotation policy sync), which leaves an open
-    # connection in the pool. Close it before Celery forks its pool workers, otherwise
-    # every child inherits the same SSL socket and they corrupt it on first concurrent use.
-    with flask_app.app_context():
-        db.engine.dispose()
 
 red = RedisHandler().redis()
 _task_started_at = {}
@@ -134,6 +131,18 @@ def report_worker_utilization(consumer):
                 len(worker_state.active_requests) / capacity,
                 metric_tags={"worker_hostname": consumer.hostname},
             )
+
+
+@worker_init.connect
+def close_db_connections_before_fork(**kwargs):
+    # This module and lemur.common.redis each call create_app() at import, and create_app()
+    # queries the DB (default rotation policy sync), leaving an open connection in each
+    # app's engine pool. worker_init runs in the parent before the prefork pool starts, so
+    # close them here; otherwise every pool worker inherits the same SSL sockets and they
+    # corrupt them on first concurrent use.
+    for app in (flask_app, redis_flask_app):
+        with app.app_context():
+            db.engine.dispose()
 
 
 @worker_ready.connect
