@@ -156,3 +156,33 @@ def test_source_without_options(options):
         assert not errors
         assert result[0]["options"] == []
         assert result[0]["plugin"]["pluginOptions"] == []
+
+
+@pytest.mark.parametrize("schema_class", [SourceOutputSchema, DestinationOutputSchema])
+def test_plugin_options_redacted_without_identity(schema_class):
+    # Celery tasks and the CLI run with an app context but no request identity.
+    options = [
+        {"name": "host", "type": "str", "value": "example.com"},
+        {"name": "password", "type": "str", "value": "secret-sentinel"},
+    ]
+    record = SimpleNamespace(
+        id=1,
+        label="test",
+        description="test configuration",
+        active=True,
+        options=options,
+        plugin=SimpleNamespace(slug="test-plugin", options=options),
+    )
+    definitions = {
+        "test-plugin": SimpleNamespace(
+            options=[{"name": "host"}, {"name": "password", "sensitive": True}]
+        ),
+    }
+    with Flask(__name__).app_context(), patch(
+        "lemur.plugins.utils.plugins.get", side_effect=definitions.__getitem__
+    ):
+        result, errors = schema_class().dump(record)
+
+    assert not errors
+    assert [option["name"] for option in result["options"]] == ["host"]
+    assert "secret-sentinel" not in json.dumps(result)
