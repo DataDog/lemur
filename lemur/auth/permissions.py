@@ -10,19 +10,13 @@
 from functools import partial
 from collections import namedtuple
 
-from flask import current_app, g
+from flask import current_app
 from flask_principal import Permission, RoleNeed
 
 # Permissions
 operator_permission = Permission(RoleNeed("operator"))
 admin_permission = Permission(RoleNeed("admin"))
 write_permission = Permission(RoleNeed("operator"), RoleNeed("admin"))
-
-
-def has_write_permission():
-    """write_permission.can(), but False when there is no identity (celery tasks, CLI)."""
-    return getattr(g, "identity", None) is not None and write_permission.can()
-
 
 CertificateOwner = namedtuple("certificate", ["method", "value"])
 CertificateOwnerNeed = partial(CertificateOwner, "role")
