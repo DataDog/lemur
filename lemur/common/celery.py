@@ -39,7 +39,7 @@ from lemur.common.task_events import (
     configure_worker_logging, mark_scheduled_child, notify_task_failure,
 )
 from lemur.dns_providers import cli as cli_dns_providers
-from lemur.extensions import metrics
+from lemur.extensions import db, metrics
 from lemur.factory import create_app, json_log_formatter
 from lemur import fips
 from lemur.notifications import cli as cli_notification
@@ -59,6 +59,11 @@ if current_app:
     flask_app = current_app._get_current_object()
 else:
     flask_app = create_app()
+    # create_app() queries the DB (default rotation policy sync), which leaves an open
+    # connection in the pool. Close it before Celery forks its pool workers, otherwise
+    # every child inherits the same SSL socket and they corrupt it on first concurrent use.
+    with flask_app.app_context():
+        db.engine.dispose()
 
 red = RedisHandler().redis()
 _task_started_at = {}

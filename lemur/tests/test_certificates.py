@@ -1990,6 +1990,23 @@ def test_send_certificate_expiration_metrics(certificate):
     assert failure == 0
 
 
+def test_expiration_metrics_rolls_back_session_on_error(app):
+    from lemur.certificates.cli import expiration_metrics
+
+    with patch(
+        "lemur.certificates.cli.send_certificate_expiration_metrics",
+        side_effect=Exception("SSL SYSCALL error: EOF detected"),
+    ), patch("lemur.certificates.cli.database.rollback") as mock_rollback, patch(
+        "lemur.certificates.cli.metrics"
+    ) as mock_metrics:
+        expiration_metrics(None)
+
+    mock_rollback.assert_called_once()
+    mock_metrics.send.assert_called_once_with(
+        "expiration_metrics_job", "counter", 1, metric_tags={"status": "failure"}
+    )
+
+
 @pytest.mark.parametrize(
     "endpoint_states, expected",
     [([], False), ([False], False), ([True], True), ([False, True], True)],
