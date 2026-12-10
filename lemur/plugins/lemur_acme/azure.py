@@ -1,4 +1,5 @@
 import time
+import dns.exception
 
 from azure.core.exceptions import ResourceNotFoundError
 from azure.mgmt.dns import DnsManagementClient
@@ -68,13 +69,28 @@ def create_txt_record(host, value, account_number):
     return resource_group, zone, relative_name, host, value
 
 
+# The resolver can serve a cached answer (the old TXT set, or "no such record") for up
+# to the record TTL and the zone's negative-cache TTL, both 300s, so poll past that.
+PROPAGATION_TIMEOUT = 330
+POLL_INTERVAL = 10
+
+
 def wait_for_dns_change(change_id, account_number=None):
-    _, zone, _, host, value = change_id
-    nameserver = dnsutil.get_authoritative_nameserver(zone)
-    for _ in range(12):
-        if value in dnsutil.get_dns_records(host, "TXT", nameserver):
-            return
-        time.sleep(5)
+    _, _, _, host, value = change_id
+    deadline = time.monotonic() + PROPAGATION_TIMEOUT
+    last_error = None
+    while True:
+        try:
+            if value in dnsutil.get_dns_records(host, "TXT", raise_errors=True):
+                return
+            last_error = None
+        except dns.exception.DNSException as error:
+            last_error = error
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(POLL_INTERVAL)
+    if last_error is not None:
+        raise RuntimeError(f"Azure DNS TXT lookup failed for {host}: {last_error}") from last_error
     raise RuntimeError(f"Azure DNS TXT record did not propagate for {host}")
 
 

@@ -10,13 +10,20 @@
 from functools import partial
 from collections import namedtuple
 
-from flask import current_app
+from flask import current_app, g
 from flask_principal import Permission, RoleNeed
 
+
+class IdentityPermission(Permission):
+    def can(self):
+        # No identity means no permission.
+        return getattr(g, "identity", None) is not None and super().can()
+
+
 # Permissions
-operator_permission = Permission(RoleNeed("operator"))
-admin_permission = Permission(RoleNeed("admin"))
-write_permission = Permission(RoleNeed("operator"), RoleNeed("admin"))
+operator_permission = IdentityPermission(RoleNeed("operator"))
+admin_permission = IdentityPermission(RoleNeed("admin"))
+write_permission = IdentityPermission(RoleNeed("operator"), RoleNeed("admin"))
 
 CertificateOwner = namedtuple("certificate", ["method", "value"])
 CertificateOwnerNeed = partial(CertificateOwner, "role")
