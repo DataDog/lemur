@@ -17,34 +17,79 @@ OPTIONS = {
 }
 
 
-@patch("lemur.plugins.lemur_acme.azure.time.sleep")
+POLLS_UNTIL_DEADLINE = azure.PROPAGATION_TIMEOUT // azure.POLL_INTERVAL + 1
+
+
+class FakeClock:
+    """Stands in for azure.time: sleep() advances monotonic() instead of waiting."""
+
+    def __init__(self):
+        self.now = 0.0
+        self.sleeps = []
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.sleeps.append(seconds)
+        self.now += seconds
+
+
 @patch("lemur.plugins.lemur_acme.azure.dnsutil.get_dns_records")
-def test_wait_for_dns_change_reports_lookup_failure(mock_records, mock_sleep):
+def test_wait_for_dns_change_reports_lookup_failure(mock_records):
     error = dns.exception.Timeout()
     mock_records.side_effect = error
     change_id = ("rg", "example.com", "_acme-challenge", "example.com", "token")
-    with pytest.raises(RuntimeError, match="Azure DNS TXT lookup failed") as caught:
-        azure.wait_for_dns_change(change_id, OPTIONS)
+    clock = FakeClock()
+    with patch("lemur.plugins.lemur_acme.azure.time", clock):
+        with pytest.raises(RuntimeError, match="Azure DNS TXT lookup failed") as caught:
+            azure.wait_for_dns_change(change_id, OPTIONS)
     assert caught.value.__cause__ is error
-    assert mock_records.call_count == 12
+    assert mock_records.call_count == POLLS_UNTIL_DEADLINE
+    assert clock.now >= azure.PROPAGATION_TIMEOUT
 
 
-@patch("lemur.plugins.lemur_acme.azure.time.sleep")
 @patch("lemur.plugins.lemur_acme.azure.dnsutil.get_dns_records")
-def test_wait_for_dns_change_recovers_from_lookup_failure(mock_records, mock_sleep):
+def test_wait_for_dns_change_recovers_from_lookup_failure(mock_records):
     mock_records.side_effect = [dns.exception.Timeout(), ["token"]]
     change_id = ("rg", "example.com", "_acme-challenge", "example.com", "token")
-    azure.wait_for_dns_change(change_id, OPTIONS)
+    with patch("lemur.plugins.lemur_acme.azure.time", FakeClock()):
+        azure.wait_for_dns_change(change_id, OPTIONS)
     assert mock_records.call_count == 2
 
 
-@patch("lemur.plugins.lemur_acme.azure.time.sleep")
 @patch("lemur.plugins.lemur_acme.azure.dnsutil.get_dns_records")
-def test_wait_for_dns_change_clears_recovered_lookup_error(mock_records, mock_sleep):
-    mock_records.side_effect = [dns.exception.Timeout()] + [[]] * 11
+def test_wait_for_dns_change_clears_recovered_lookup_error(mock_records):
+    responses = iter([dns.exception.Timeout()])
+
+    def lookup(*args, **kwargs):
+        response = next(responses, [])
+        if isinstance(response, Exception):
+            raise response
+        return response
+
+    mock_records.side_effect = lookup
     change_id = ("rg", "example.com", "_acme-challenge", "example.com", "token")
-    with pytest.raises(RuntimeError, match="Azure DNS TXT record did not propagate"):
+    with patch("lemur.plugins.lemur_acme.azure.time", FakeClock()):
+        with pytest.raises(RuntimeError, match="Azure DNS TXT record did not propagate"):
+            azure.wait_for_dns_change(change_id, OPTIONS)
+
+
+@patch("lemur.plugins.lemur_acme.azure.dnsutil.get_dns_records")
+def test_wait_for_dns_change_outlasts_a_cached_old_answer(mock_records):
+    # The resolver keeps serving the old TXT set until its 300s TTL runs out.
+    clock = FakeClock()
+
+    def lookup(*args, **kwargs):
+        if clock.now < 300:
+            return ["old-token"]
+        return ["old-token", "new-token"]
+
+    mock_records.side_effect = lookup
+    change_id = ("rg", "example.com", "_acme-challenge", "example.com", "new-token")
+    with patch("lemur.plugins.lemur_acme.azure.time", clock):
         azure.wait_for_dns_change(change_id, OPTIONS)
+    assert clock.now >= 300
 
 
 def zone(name, resource_group):
@@ -199,10 +244,9 @@ def test_delete_txt_record_accepts_single_change_tuple(mock_get_client):
     client.record_sets.create_or_update.assert_not_called()
 
 
-@patch("lemur.plugins.lemur_acme.azure.time.sleep")
 @patch("lemur.plugins.lemur_acme.azure.dnsutil.get_dns_records")
 @patch("lemur.plugins.lemur_acme.azure.dnsutil.get_authoritative_nameserver")
-def test_wait_for_dns_change(mock_get_nameserver, mock_get_dns_records, mock_sleep):
+def test_wait_for_dns_change(mock_get_nameserver, mock_get_dns_records):
     mock_get_dns_records.side_effect = [[], ["new-token"]]
     change_id = (
         "sub",
@@ -211,25 +255,28 @@ def test_wait_for_dns_change(mock_get_nameserver, mock_get_dns_records, mock_sle
         "_acme-challenge.test.sub.example.com",
         "new-token",
     )
+    clock = FakeClock()
 
-    azure.wait_for_dns_change(change_id, OPTIONS)
+    with patch("lemur.plugins.lemur_acme.azure.time", clock):
+        azure.wait_for_dns_change(change_id, OPTIONS)
 
     mock_get_nameserver.assert_not_called()
     assert mock_get_dns_records.call_count == 2
     mock_get_dns_records.assert_called_with(
         "_acme-challenge.test.sub.example.com", "TXT", raise_errors=True
     )
-    mock_sleep.assert_called_once_with(5)
+    assert clock.sleeps == [azure.POLL_INTERVAL]
 
 
-@patch("lemur.plugins.lemur_acme.azure.time.sleep")
 @patch("lemur.plugins.lemur_acme.azure.dnsutil.get_dns_records", return_value=[])
-def test_wait_for_dns_change_stops_retrying(mock_get_dns_records, mock_sleep):
+def test_wait_for_dns_change_stops_retrying(mock_get_dns_records):
     host = "_acme-challenge.test.sub.example.com"
     change_id = ("sub", "sub.example.com", "_acme-challenge.test", host, "new-token")
+    clock = FakeClock()
 
-    with pytest.raises(RuntimeError, match="Azure DNS TXT record did not propagate"):
-        azure.wait_for_dns_change(change_id, OPTIONS)
+    with patch("lemur.plugins.lemur_acme.azure.time", clock):
+        with pytest.raises(RuntimeError, match="Azure DNS TXT record did not propagate"):
+            azure.wait_for_dns_change(change_id, OPTIONS)
 
-    assert mock_get_dns_records.call_count == 12
-    assert mock_sleep.call_count == 12
+    assert mock_get_dns_records.call_count == POLLS_UNTIL_DEADLINE
+    assert len(clock.sleeps) == POLLS_UNTIL_DEADLINE - 1
