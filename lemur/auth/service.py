@@ -147,6 +147,7 @@ def login_required(f):
                     return dict(message="Token has expired"), 403
             if access_key.application_name:
                 g.caller_application = access_key.application_name
+            g.caller_api_key = access_key.name
 
         user_id = payload["sub"]
         if isinstance(user_id, str):
@@ -177,6 +178,11 @@ def write_access_required(f):
     @wraps(f)
     def decorated_function(*args, **kwargs):
         if request.method not in SAFE_HTTP_METHODS and not write_permission.can():
+            from lemur.logs import service as log_service
+
+            log_service.audit_log(
+                "denied_write", request.path, "Write denied: operator role required", outcome="denied"
+            )
             return (
                 dict(
                     message="Operator-level permissions or higher are required for write operations"

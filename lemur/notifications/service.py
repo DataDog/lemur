@@ -132,6 +132,7 @@ def update(
     :return:
     """
     notification = get(notification_id)
+    before = _notification_snapshot(notification)
 
     notification.label = label
     notification.plugin_name = plugin_name
@@ -143,7 +144,21 @@ def update(
         c for c in notification.certificates if c not in removed_certificates
     ]
 
+    log_service.audit_log(
+        "update_notification",
+        notification.label,
+        "Updating notification",
+        changes=log_service.diff(before, _notification_snapshot(notification)),
+    )
     return database.update(notification)
+
+
+def _notification_snapshot(notification):
+    return log_service.plugin_object_snapshot(
+        notification,
+        active=notification.active,
+        certificates=sorted(c.name for c in notification.certificates),
+    )
 
 
 def delete(notification_id):

@@ -33,6 +33,7 @@ def update(authority_id, description, owner, active, roles):
     :return:
     """
     authority = get(authority_id)
+    before = _authority_snapshot(authority)
 
     authority.roles = roles
     authority.active = active
@@ -40,9 +41,21 @@ def update(authority_id, description, owner, active, roles):
     authority.owner = owner
 
     log_service.audit_log(
-        "update_authority", authority.name, "Updating authority"
+        "update_authority",
+        authority.name,
+        "Updating authority",
+        changes=log_service.diff(before, _authority_snapshot(authority)),
     )  # check ui what can be updated
     return database.update(authority)
+
+
+def _authority_snapshot(authority):
+    return {
+        "description": authority.description,
+        "owner": authority.owner,
+        "active": authority.active,
+        "roles": sorted(r.name for r in authority.roles),
+    }
 
 
 def update_options(authority_id, options):

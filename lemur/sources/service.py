@@ -483,13 +483,19 @@ def update(source_id, label, plugin_name, options, description):
     """
     validate_coa_paths(plugin_name, options)
     source = get(source_id)
+    before = log_service.plugin_object_snapshot(source)
 
     source.label = label
     source.plugin_name = plugin_name
     source.options = options
     source.description = description
 
-    log_service.audit_log("update_source", source.label, "Updating source")
+    log_service.audit_log(
+        "update_source",
+        source.label,
+        "Updating source",
+        changes=log_service.diff(before, log_service.plugin_object_snapshot(source)),
+    )
     return database.update(source)
 
 

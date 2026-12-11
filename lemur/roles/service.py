@@ -39,6 +39,7 @@ def update(role_id, name, description, users):
     :return:
     """
     role = get(role_id)
+    before = _role_snapshot(role)
 
     if name == "admin":
         warn_user_updates(name, role.users, users)
@@ -47,8 +48,21 @@ def update(role_id, name, description, users):
     role.users = users
     database.update(role)
 
-    log_service.audit_log("update_role", name, f"Role with id {role_id} updated")
+    log_service.audit_log(
+        "update_role",
+        name,
+        f"Role with id {role_id} updated",
+        changes=log_service.diff(before, _role_snapshot(role)),
+    )
     return role
+
+
+def _role_snapshot(role):
+    return {
+        "name": role.name,
+        "description": role.description,
+        "users": sorted(u.email for u in role.users),
+    }
 
 
 def set_third_party(role_id, third_party_status=False):

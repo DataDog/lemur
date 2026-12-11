@@ -216,6 +216,8 @@ def update(dns_provider_id, data):
     if not dns_provider:
         return None
 
+    before = _dns_provider_snapshot(dns_provider)
+    old_credentials = dns_provider.credentials
     provider_name = data.get("name")
     credentials = {}
     for item in data.get("provider_type", {}).get("requirements", []):
@@ -234,8 +236,25 @@ def update(dns_provider_id, data):
             description=data.get("description"),
             provider_type=data.get("provider_type", {}).get("name"),
         ),
+        changes=_dns_provider_changes(before, old_credentials, dns_provider),
     )
     return database.update(dns_provider)
+
+
+def _dns_provider_snapshot(dns_provider):
+    return {
+        "name": dns_provider.name,
+        "description": dns_provider.description,
+        "provider_type": dns_provider.provider_type,
+    }
+
+
+def _dns_provider_changes(before, old_credentials, dns_provider):
+    changes = log_service.diff(before, _dns_provider_snapshot(dns_provider))
+    # Only say whether credentials changed, never their values.
+    if dns_provider.credentials != old_credentials:
+        changes["credentials"] = "changed"
+    return changes
 
 
 def set_domains(dns_provider, domains):
