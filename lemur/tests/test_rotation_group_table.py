@@ -2,10 +2,16 @@ import importlib.util
 import json
 from pathlib import Path
 
+from lemur.certificates.models import Certificate
 from lemur.rotation_groups import service as rotation_group_service
 from lemur.rotation_groups.models import RotationGroup
 from lemur.tests.factories import CertificateFactory
-from lemur.tests.vectors import VALID_ADMIN_HEADER_TOKEN
+from lemur.tests.vectors import (
+    INTERMEDIATE_CERT_STR,
+    SAN_CERT_KEY,
+    SAN_CERT_STR,
+    VALID_ADMIN_HEADER_TOKEN,
+)
 
 
 def load_migration():
@@ -16,12 +22,25 @@ def load_migration():
     return module
 
 
+def replacement(**kwargs):
+    # Like certificate_service.create/upload: replaces is passed to the constructor.
+    # (CertificateFactory adds replaces after construction, so it can't exercise this.)
+    return Certificate(
+        body=SAN_CERT_STR,
+        chain=INTERMEDIATE_CERT_STR,
+        private_key=SAN_CERT_KEY,
+        owner="joe@example.com",
+        **kwargs,
+    )
+
+
 def test_replacement_inherits_the_rotation_group(session):
     group = RotationGroup(name="edge-test-inherit")
     old = CertificateFactory(rotation_group=group)
     session.flush()
 
-    new = CertificateFactory(replaces=[old])
+    new = replacement(name="rg-test-inherit-replacement", replaces=[old])
+    session.add(new)
     session.flush()
 
     assert new.rotation_group is group
@@ -32,7 +51,12 @@ def test_explicit_group_is_kept_on_creation(session):
     old_group = RotationGroup(name="edge-test-old")
     new_group = RotationGroup(name="edge-test-new")
     old = CertificateFactory(rotation_group=old_group)
-    new = CertificateFactory(replaces=[old], rotation_group=new_group)
+    session.flush()
+
+    new = replacement(
+        name="rg-test-explicit-replacement", replaces=[old], rotation_group=new_group
+    )
+    session.add(new)
     session.flush()
 
     assert new.rotation_group is new_group
