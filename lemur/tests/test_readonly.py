@@ -1,4 +1,6 @@
 import json
+import logging
+import re
 import time
 
 import jwt
@@ -6,21 +8,47 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 from flask import g
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 
 from lemur.auth.vault_jwt_auth import JWTAuthenticator
 from lemur.readonly import views
+from lemur.roles.models import Role
+from lemur.tests.factories import RoleFactory, UserFactory
 
 ISSUER = "https://identity.example/readonly"
+READ_ONLY_CONFIG = (
+    "READ_ONLY_API_ENABLED",
+    "READ_ONLY_API_AUDIENCE",
+    "READ_ONLY_API_ISSUERS",
+    "READ_ONLY_API_ENVIRONMENT",
+    "READ_ONLY_API_ACCOUNT",
+    "READ_ONLY_API_ALLOWED_HOSTS",
+)
+
+
+def read_only_role(session):
+    role = session.query(Role).filter(Role.name == "read-only").one_or_none()
+    return role or RoleFactory(name="read-only")
 
 
 @pytest.fixture
-def readonly_token(app, user, session, monkeypatch):
+def readonly_account(session):
+    account = UserFactory(roles=[read_only_role(session)])
     session.commit()
+    return account
+
+
+@pytest.fixture
+def readonly_token(app, user, session, readonly_account, monkeypatch):
+    session.commit()
+    previous = {key: app.config.get(key) for key in READ_ONLY_CONFIG}
     app.config.update(
         READ_ONLY_API_ENABLED=True,
         READ_ONLY_API_AUDIENCE="certificate-reader",
         READ_ONLY_API_ISSUERS=[ISSUER],
         READ_ONLY_API_ENVIRONMENT="test",
+        READ_ONLY_API_ACCOUNT=readonly_account.username,
+        READ_ONLY_API_ALLOWED_HOSTS=["localhost"],
     )
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     jwk = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(key.public_key()))
@@ -49,7 +77,7 @@ def readonly_token(app, user, session, monkeypatch):
         }
 
     yield token
-    app.config["READ_ONLY_API_ENABLED"] = False
+    app.config.update(previous)
 
 
 def test_disabled_by_default(app, client):
@@ -88,11 +116,17 @@ def test_requires_existing_active_account(client, readonly_token, user, session)
     assert client.get("/api/1/readonly/session", headers=readonly_token()).status_code == 403
 
 
-def test_metadata_search_pagination_and_detail(client, readonly_token, certificate):
+def test_metadata_search_pagination_and_detail(
+    client, readonly_token, certificate, user, readonly_account
+):
     headers = readonly_token()
     response = client.get("/api/1/readonly/session", headers=headers)
     assert response.status_code == 200
-    assert response.json["readOnly"] is True
+    assert response.json == {
+        "email": user["user"].email,
+        "actingAs": readonly_account.username,
+        "readOnly": True,
+    }
     assert response.headers["Cache-Control"] == "no-store"
     response = client.get(
         "/api/1/readonly/certificates", query_string={"query": certificate.cn}, headers=headers
@@ -157,3 +191,124 @@ def test_database_rejects_even_accidental_writes(
     assert response.status_code == 500
     session.refresh(user["user"])
     assert user["user"].active
+
+
+def test_acts_as_read_only_account_even_for_admin(
+    app, client, readonly_token, readonly_account, certificate, session, monkeypatch, caplog
+):
+    admin = UserFactory(roles=[session.query(Role).filter(Role.name == "admin").one()])
+    session.commit()
+    headers = readonly_token(email=admin.email)
+    response = client.get("/api/1/readonly/session", headers=headers)
+    assert response.status_code == 200
+    assert response.json["email"] == admin.email
+    assert response.json["actingAs"] == readonly_account.username
+    assert response.json["readOnly"] is True
+
+    seen = []
+    original = views.metadata
+
+    def recording_metadata(item):
+        seen.append(
+            (g.current_user.username, sorted(role.name for role in g.current_user.roles))
+        )
+        return original(item)
+
+    monkeypatch.setattr(views, "metadata", recording_metadata)
+    # The application logger may not propagate to the root logger.
+    app.logger.addHandler(caplog.handler)
+    try:
+        with caplog.at_level(logging.INFO, logger=app.logger.name):
+            response = client.get(
+                "/api/1/readonly/certificates/{}".format(certificate.id), headers=headers
+            )
+    finally:
+        app.logger.removeHandler(caplog.handler)
+    assert response.status_code == 200
+    assert seen == [(readonly_account.username, ["read-only"])]
+    messages = [record.getMessage() for record in caplog.records]
+    assert any(
+        admin.email in message and readonly_account.username in message
+        for message in messages
+    )
+    assert not any(headers["Authorization"].split()[1] in message for message in messages)
+
+
+@pytest.mark.parametrize("problem", ["extra-role", "own-role", "no-role", "inactive"])
+def test_misconfigured_account_is_unavailable(
+    client, readonly_token, readonly_account, session, problem
+):
+    if problem == "extra-role":
+        readonly_account.roles.append(
+            session.query(Role).filter(Role.name == "admin").first()
+        )
+    elif problem == "own-role":
+        readonly_account.roles.append(RoleFactory(name=readonly_account.username))
+    elif problem == "no-role":
+        readonly_account.roles = []
+    else:
+        readonly_account.active = False
+    session.commit()
+    for path in ("session", "certificates"):
+        response = client.get("/api/1/readonly/" + path, headers=readonly_token())
+        assert response.status_code == 503
+
+
+@pytest.mark.parametrize("account", [None, "", "missing-read-only-account", ["list"]])
+def test_missing_account_is_unavailable(app, client, readonly_token, account):
+    app.config["READ_ONLY_API_ACCOUNT"] = account
+    assert client.get("/api/1/readonly/session", headers=readonly_token()).status_code == 503
+
+
+def test_host_allowlist(app, client, readonly_token):
+    headers = readonly_token()
+    assert client.get("/api/1/readonly/session", headers=headers).status_code == 200
+    assert (
+        client.get(
+            "/api/1/readonly/session", headers=headers, base_url="http://LOCALHOST:8443"
+        ).status_code
+        == 200
+    )
+    for base_url in ("http://other.example", "http://localhost.other.example"):
+        for method in ("GET", "OPTIONS"):
+            response = client.open(
+                "/api/1/readonly/session", method=method, headers=headers, base_url=base_url
+            )
+            assert response.status_code == 404
+    for hosts in (None, [], "localhost"):
+        app.config["READ_ONLY_API_ALLOWED_HOSTS"] = hosts
+        assert client.get("/api/1/readonly/session", headers=headers).status_code == 503
+
+
+def test_read_only_session_rejects_writes(app, readonly_token, readonly_account, user, session):
+    with app.test_request_context(
+        "/api/1/readonly/session", headers=readonly_token(), base_url="http://localhost"
+    ):
+        assert app.preprocess_request() is None
+        assert g.current_user.username == readonly_account.username
+        with pytest.raises(DBAPIError, match="read-only transaction"):
+            g.readonly_session.execute(text("UPDATE users SET active = false"))
+    with app.test_request_context(
+        "/api/1/readonly/session", headers=readonly_token(), base_url="http://localhost"
+    ):
+        assert app.preprocess_request() is None
+        g.current_user.roles = []
+        with pytest.raises(DBAPIError, match="read-only transaction"):
+            g.readonly_session.flush()
+    session.refresh(readonly_account)
+    assert [role.name for role in readonly_account.roles] == ["read-only"]
+    session.refresh(user["user"])
+    assert user["user"].active
+
+
+def test_every_readonly_route_is_get_only(app, client, readonly_token):
+    rules = [rule for rule in app.url_map.iter_rules() if rule.endpoint.startswith("readonly.")]
+    assert rules
+    for rule in rules:
+        assert rule.methods <= {"GET", "HEAD", "OPTIONS"}, rule.rule
+        path = re.sub(r"<int:[^>]+>", "1", rule.rule)
+        path = re.sub(r"<path:[^>]+>", "anything/else", path)
+        assert "<" not in path, rule.rule
+        for method in ("POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"):
+            response = client.open(path, method=method, headers=readonly_token())
+            assert response.status_code == 405, (method, path)

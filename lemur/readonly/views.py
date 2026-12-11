@@ -57,9 +57,25 @@ def metadata(certificate):
     return result
 
 
+READ_ONLY_ROLE = "read-only"
+
+
+def request_hostname():
+    """Return the lowercased request host without its port."""
+    host = request.host.strip().lower()
+    if host.startswith("["):
+        return host.split("]", 1)[0] + "]"
+    return host.rsplit(":", 1)[0] if ":" in host else host
+
+
 @mod.before_request
 def authorize():
     if not current_app.config.get("READ_ONLY_API_ENABLED", False):
+        abort(404)
+    allowed_hosts = current_app.config.get("READ_ONLY_API_ALLOWED_HOSTS")
+    if not allowed_hosts or isinstance(allowed_hosts, str):
+        abort(503)
+    if request_hostname() not in {str(host).strip().lower() for host in allowed_hosts}:
         abort(404)
     # Reject methods before authentication, including for administrators.
     if request.method != "GET":
@@ -67,7 +83,10 @@ def authorize():
     audience = current_app.config.get("READ_ONLY_API_AUDIENCE")
     issuers = current_app.config.get("READ_ONLY_API_ISSUERS")
     environment = current_app.config.get("READ_ONLY_API_ENVIRONMENT")
+    account_name = current_app.config.get("READ_ONLY_API_ACCOUNT")
     if not audience or not issuers or not environment:
+        abort(503)
+    if not isinstance(account_name, str) or not account_name:
         abort(503)
     authorization = request.headers.get("Authorization", "").split()
     if len(authorization) != 2 or authorization[0].lower() != "bearer":
@@ -105,16 +124,44 @@ def authorize():
     g.readonly_transaction = g.readonly_connection.begin()
     g.readonly_connection.execute(text("SET TRANSACTION READ ONLY"))
     g.readonly_session = Session(bind=g.readonly_connection, autoflush=False)
-    user = g.readonly_session.query(User).filter(User.email == claims["email"]).one_or_none()
-    if user is None or not user.active:
+    caller = g.readonly_session.query(User).filter(User.email == claims["email"]).one_or_none()
+    if caller is None or not caller.active:
         abort(403)
-    # Reuse the existing active account without creating users, changing roles,
-    # issuing management tokens or calling the normal login endpoint.
-    g.current_user = user
+    # The caller's own account only gates access. Every request acts as one
+    # configured account that holds nothing but the read-only role, so an
+    # administrator calling this API never runs with administrator privileges.
+    account = (
+        g.readonly_session.query(User).filter(User.username == account_name).one_or_none()
+    )
+    if (
+        account is None
+        or not account.active
+        or {role.name for role in account.roles} != {READ_ONLY_ROLE}
+    ):
+        current_app.logger.error(
+            "Read-only API account %s is missing, inactive or has roles other than %s",
+            account_name,
+            READ_ONLY_ROLE,
+        )
+        abort(503)
+    current_app.logger.info(
+        "Read-only API request %s %s from %s acting as %s",
+        request.method,
+        request.path,
+        caller.email,
+        account.username,
+    )
+    # Never create users, change roles, issue management tokens or call the
+    # normal login endpoint.
+    g.readonly_caller_email = caller.email
+    g.current_user = account
 
 
 @mod.teardown_request
 def close_transaction(_error):
+    g.pop("readonly_caller_email", None)
+    # The acting account belongs to the session closed below.
+    g.pop("current_user", None)
     session = g.pop("readonly_session", None)
     if session is not None:
         session.close()
@@ -137,7 +184,9 @@ def prevent_caching(response):
 def session():
     if request.args:
         abort(400)
-    return jsonify(email=g.current_user.email, readOnly=True)
+    return jsonify(
+        email=g.readonly_caller_email, actingAs=g.current_user.username, readOnly=True
+    )
 
 
 @mod.route("/readonly/certificates")
@@ -176,6 +225,6 @@ def certificate(certificate_id):
     return jsonify(metadata(item))
 
 
-@mod.route("/readonly/<path:unused>", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
+@mod.route("/readonly/<path:unused>")
 def unsupported(unused):
     abort(404)
