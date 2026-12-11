@@ -303,7 +303,10 @@ def include_grouped_certificates(pending):
         Certificate.query.filter(Certificate.rotation == true())
         .filter(not_(Certificate.replaced.any()))
         .filter(not_(Certificate.pending_cert.any(PendingCertificate.resolved == false())))
-        .filter(Certificate.description.contains("[rotation-group:"))
+        .filter(
+            Certificate.rotation_group_id.isnot(None)
+            | Certificate.description.contains("[rotation-group:")
+        )
     )
     for cert in peers:
         if rotation_group(cert) in groups:
@@ -321,7 +324,14 @@ def include_grouped_certificates(pending):
 
 
 def rotation_group(certificate):
-    """Read the rotation group identifier, independently of key type or CN."""
+    """Read the rotation group identifier, independently of key type or CN.
+
+    The rotation_groups table comes first; the legacy [rotation-group:<name>] description
+    tag is still read while both exist (backfilled groups use the tag as their name).
+    """
+    group = getattr(certificate, "rotation_group", None)
+    if group is not None:
+        return group.name
     match = re.search(r"\[rotation-group:([^\[\]\s]+)\]", certificate.description or "")
     return match.group(1) if match else None
 

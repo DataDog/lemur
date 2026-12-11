@@ -122,6 +122,8 @@ Rules for adding metrics:
 
 ## Certificate Rotation Groups
 
+Rotation groups are moving from description tags to the `rotation_groups` table (`certificates.rotation_group_id`, managed through `/api/1/rotation_groups`). During the transition both are read: a certificate's table group wins, and the description tag is used when it has none. Replacements inherit the group of the certificate they replace. `lemur rotation_groups check` lists certificates whose tag and table group disagree. The tag workflow below still works until the tag reading is removed.
+
 Add the same `[rotation-group:<identifier>]` tag to each certificate's description to renew them together. For example, an RSA certificate and an ECDSA certificate can both include:
 
 ```text

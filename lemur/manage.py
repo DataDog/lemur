@@ -20,6 +20,7 @@ from lemur.dns_providers.cli import manager as dns_provider_manager
 from lemur.acme_providers.cli import manager as acme_manager
 from lemur.sources.cli import manager as source_manager
 from lemur.policies.cli import manager as policy_manager
+from lemur.rotation_groups.cli import manager as rotation_group_manager
 from lemur.reporting.cli import manager as report_manager
 from lemur.certificates.cli import manager as certificate_manager
 from lemur.notifications.cli import manager as notification_manager
@@ -573,6 +574,7 @@ def main():
     manager.add_command("notify", notification_manager)
     manager.add_command("report", report_manager)
     manager.add_command("policy", policy_manager)
+    manager.add_command("rotation_groups", rotation_group_manager)
     manager.add_command("pending_certs", pending_certificate_manager)
     manager.add_command("dns_providers", dns_provider_manager)
     manager.add_command("acme", acme_manager)

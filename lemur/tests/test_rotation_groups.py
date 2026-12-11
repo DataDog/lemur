@@ -216,3 +216,27 @@ def test_real_reissue_preserves_group_tag(
     assert rotation_group(renewed) == "renewal-test"
     assert "[dc-bootstrap:test]" in renewed.description
     assert certificate in renewed.replaces
+
+
+def test_table_group_wins_over_description_tag():
+    certificate = cert(1, group="from-tag")
+    certificate.rotation_group = SimpleNamespace(name="from-table")
+    assert rotation_group(certificate) == "from-table"
+
+
+def test_description_tag_is_still_read_without_a_table_group():
+    certificate = cert(1, group="from-tag")
+    certificate.rotation_group = None
+    assert rotation_group(certificate) == "from-tag"
+
+
+def test_table_only_members_are_grouped(app):
+    rsa = cert(1, group=None)
+    ecc = cert(2, "ECCPRIME256V1", group=None)
+    rsa.rotation_group = ecc.rotation_group = SimpleNamespace(name="edge-us9-public")
+    with patch("lemur.certificates.service.Certificate") as model:
+        peer_query = MagicMock()
+        peer_query.filter.return_value = peer_query
+        peer_query.__iter__.return_value = iter([rsa, ecc])
+        model.query.filter.return_value = peer_query
+        assert include_grouped_certificates([rsa]) == [rsa, ecc]
