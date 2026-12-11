@@ -52,6 +52,7 @@ from lemur.models import (
 )
 from lemur.plugins.base import plugins
 from lemur.policies.models import RotationPolicy
+from lemur.rotation_groups.models import RotationGroup  # noqa: F401 (registers the mapper)
 from lemur.utils import Vault
 
 
@@ -156,6 +157,9 @@ class Certificate(db.Model):
         Integer, ForeignKey("authorities.id", ondelete="CASCADE")
     )
     rotation_policy_id = Column(Integer, ForeignKey("rotation_policies.id"))
+    rotation_group_id = Column(
+        Integer, ForeignKey("rotation_groups.id", ondelete="SET NULL"), index=True
+    )
     key_type = Column(String(128))
 
     notifications = relationship(
@@ -200,6 +204,7 @@ class Certificate(db.Model):
         creator=lambda ep: EndpointsCertificates(endpoint=ep),
     )
     rotation_policy = relationship("RotationPolicy")
+    rotation_group = relationship("RotationGroup", back_populates="certificates")
     sensitive_fields = ("private_key",)
 
     def __init__(self, **kwargs):
@@ -229,6 +234,12 @@ class Certificate(db.Model):
         self.description = kwargs.get("description")
         self.roles = list(set(kwargs.get("roles", [])))
         self.replaces = kwargs.get("replaces", [])
+        # A replacement stays in the group of the certificate it replaces.
+        self.rotation_group = kwargs.get("rotation_group") or next(
+            (getattr(c, "rotation_group", None) for c in self.replaces
+             if getattr(c, "rotation_group", None)),
+            None,
+        )
         self.rotation = kwargs.get("rotation")
         self.rotation_policy = kwargs.get("rotation_policy") or RotationPolicy.query.filter_by(name="default").first()
         self.key_type = kwargs.get("key_type")

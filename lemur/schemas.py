@@ -29,6 +29,7 @@ from lemur.users.models import User
 from lemur.authorities.models import Authority
 from lemur.dns_providers.models import DnsProvider
 from lemur.policies.models import RotationPolicy
+from lemur.rotation_groups.models import RotationGroup
 from lemur.certificates.models import Certificate
 from lemur.destinations.models import Destination
 from lemur.notifications.models import Notification
@@ -177,6 +178,15 @@ class AssociatedRotationPolicySchema(LemurInputSchema):
     @post_load
     def get_object(self, data, many=False):
         return fetch_objects(RotationPolicy, data, many=many)
+
+
+class AssociatedRotationGroupSchema(LemurInputSchema):
+    id = fields.Int()
+    name = fields.String()
+
+    @post_load
+    def get_object(self, data, many=False):
+        return fetch_objects(RotationGroup, data, many=many)
 
 
 class PluginInputSchema(LemurInputSchema):

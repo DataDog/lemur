@@ -31,6 +31,7 @@ from lemur.domains.schemas import DomainNestedOutputSchema
 from lemur.notifications import service as notification_service
 from lemur.notifications.schemas import NotificationNestedOutputSchema
 from lemur.policies.schemas import RotationPolicyNestedOutputSchema
+from lemur.rotation_groups.schemas import RotationGroupNestedOutputSchema
 from lemur.roles import service as roles_service
 from lemur.roles.schemas import RoleNestedOutputSchema
 from lemur.sources.schemas import SourceNestedOutputSchema
@@ -45,6 +46,7 @@ from lemur.schemas import (
     AssociatedRoleSchema,
     EndpointNestedOutputSchema,
     AssociatedRotationPolicySchema,
+    AssociatedRotationGroupSchema,
 )
 from lemur.users.schemas import UserNestedOutputSchema
 
@@ -231,6 +233,8 @@ class CertificateEditInputSchema(CertificateSchema):
         AssociatedCertificateSchema, missing=[], many=True
     )  # deprecated
     roles = fields.Nested(AssociatedRoleSchema, missing=[], many=True)
+    # Optional: only changed when sent; null removes the certificate from its group.
+    rotation_group = fields.Nested(AssociatedRotationGroupSchema, allow_none=True)
 
     @pre_load
     def load_data(self, data):
@@ -310,6 +314,7 @@ class CertificateNestedOutputSchema(LemurOutputSchema):
     rotation = fields.Boolean()
     notify = fields.Boolean()
     rotation_policy = fields.Nested(RotationPolicyNestedOutputSchema)
+    rotation_group = fields.Nested(RotationGroupNestedOutputSchema)
 
     # Note aliasing is the first step in deprecating these fields.
     cn = fields.String()  # deprecated
@@ -394,6 +399,7 @@ class CertificateOutputSchema(LemurOutputSchema):
         CertificateNestedOutputSchema, many=True, attribute="replaced"
     )
     rotation_policy = fields.Nested(RotationPolicyNestedOutputSchema)
+    rotation_group = fields.Nested(RotationGroupNestedOutputSchema)
 
     country = fields.String()
     location = fields.String()
