@@ -63,6 +63,7 @@ def update(destination_id, label, plugin_name, options, description):
     """
     validate_coa_paths(plugin_name, options)
     destination = get(destination_id)
+    before = log_service.plugin_object_snapshot(destination)
 
     destination.label = label
     destination.plugin_name = plugin_name
@@ -74,7 +75,10 @@ def update(destination_id, label, plugin_name, options, description):
     destination.description = description
 
     log_service.audit_log(
-        "update_destination", destination.label, "Updating destination"
+        "update_destination",
+        destination.label,
+        "Updating destination",
+        changes=log_service.diff(before, log_service.plugin_object_snapshot(destination)),
     )
     updated = database.update(destination)
     # add the destination as source, to avoid new destinations that are not in source, as long as an AWS destination

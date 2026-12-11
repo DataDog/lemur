@@ -91,6 +91,7 @@ class SlackNotificationPlugin(ExpirationNotificationPlugin):
             "name": "webhook",
             "type": "str",
             "required": True,
+            "sensitive": True,
             "validation": check_validation(
                 r"^https:\/\/hooks\.slack\.com\/services\/.+$"
             ),

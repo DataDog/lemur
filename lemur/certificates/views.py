@@ -543,7 +543,19 @@ class CertificatesList(AuthenticatedResource):
             cert = service.create(**data)
             if isinstance(cert, Certificate):
                 # only log if created, not pending
-                log_service.create(g.user, "create_cert", certificate=cert)
+                log_service.create(
+                    g.user,
+                    "create_cert",
+                    certificate=cert,
+                    context={
+                        "cn": cert.cn,
+                        "sans": sorted(d.name for d in cert.domains),
+                        "authority": getattr(cert.authority, "name", None),
+                        "key_type": cert.key_type,
+                        "replaces": sorted(c.id for c in cert.replaces),
+                        **log_service.certificate_snapshot(cert),
+                    },
+                )
             return cert
 
 
@@ -736,7 +748,9 @@ class CertificatePrivateKey(AuthenticatedResource):
         if "break-glass" not in effective_roles:
             return dict(message="Break-glass access is required to view private keys"), 403
 
-        log_service.create(g.current_user, "key_view", certificate=cert)
+        log_service.create(
+            g.current_user, "key_view", certificate=cert, context={"what": "private_key"}
+        )
         response = make_response(jsonify(key=cert.private_key), 200)
         response.headers["cache-control"] = "private, max-age=0, no-cache, no-store"
         response.headers["pragma"] = "no-cache"
@@ -924,6 +938,7 @@ class Certificates(AuthenticatedResource):
 
         """
         cert = service.get(certificate_id)
+        before = log_service.certificate_snapshot(cert) if cert else {}
 
         if not cert:
             return dict(message="Cannot find specified certificate"), 404
@@ -988,7 +1003,12 @@ class Certificates(AuthenticatedResource):
 
         # go ahead with DB update
         cert = service.update(certificate_id, **data)
-        log_service.create(g.current_user, "update_cert", certificate=cert)
+        log_service.create(
+            g.current_user,
+            "update_cert",
+            certificate=cert,
+            changes=log_service.diff(before, log_service.certificate_snapshot(cert)),
+        )
 
         if error_message:
             return dict(message=f"Edit Successful except -\n\n {error_message}"), 400
@@ -1082,6 +1102,7 @@ class Certificates(AuthenticatedResource):
 
         """
         cert = service.get(certificate_id)
+        before = log_service.certificate_snapshot(cert) if cert else {}
 
         if not cert:
             return dict(message="Cannot find specified certificate"), 404
@@ -1108,7 +1129,12 @@ class Certificates(AuthenticatedResource):
         cert = service.update_switches(
             cert, notify_flag=data.get("notify"), rotation_flag=data.get("rotation")
         )
-        log_service.create(g.current_user, "update_cert", certificate=cert)
+        log_service.create(
+            g.current_user,
+            "update_cert",
+            certificate=cert,
+            changes=log_service.diff(before, log_service.certificate_snapshot(cert)),
+        )
         return cert
 
     def delete(self, certificate_id, data=None):
@@ -1141,6 +1167,7 @@ class Certificates(AuthenticatedResource):
             return dict(message="Certificate deletion is disabled"), 405
 
         cert = service.get(certificate_id)
+        before = log_service.certificate_snapshot(cert) if cert else {}
 
         if not cert:
             return dict(message="Cannot find specified certificate"), 404
@@ -1160,7 +1187,12 @@ class Certificates(AuthenticatedResource):
                 )
 
         service.update(certificate_id, deleted=True)
-        log_service.create(g.current_user, "delete_cert", certificate=cert)
+        log_service.create(
+            g.current_user,
+            "delete_cert",
+            certificate=cert,
+            context=dict(before, cn=cert.cn, not_after=str(cert.not_after)),
+        )
         return "Certificate deleted", 204
 
 
@@ -1256,6 +1288,7 @@ class CertificateUpdateOwner(AuthenticatedResource):
 
         """
         cert = service.get(certificate_id)
+        before = log_service.certificate_snapshot(cert) if cert else {}
 
         if not cert:
             return dict(message="Cannot find specified certificate"), 404
@@ -1282,7 +1315,12 @@ class CertificateUpdateOwner(AuthenticatedResource):
 
         cert = service.update_owner(cert, data)
 
-        log_service.create(g.current_user, "update_cert", certificate=cert)
+        log_service.create(
+            g.current_user,
+            "update_cert",
+            certificate=cert,
+            changes=log_service.diff(before, log_service.certificate_snapshot(cert)),
+        )
         return cert
 
 
@@ -1601,7 +1639,12 @@ class CertificateExport(AuthenticatedResource):
 
         options = data["plugin"]["plugin_options"]
 
-        log_service.create(g.current_user, "key_view", certificate=cert)
+        log_service.create(
+            g.current_user,
+            "key_view",
+            certificate=cert,
+            context={"what": "export", "plugin": getattr(plugin, "slug", None)},
+        )
         extension, passphrase, data = plugin.export(
             cert.body, cert.chain, cert.private_key, options
         )
@@ -1689,7 +1732,12 @@ class CertificateRevoke(AuthenticatedResource):
 
         try:
             error_message = service.revoke(cert, data)
-            log_service.create(g.current_user, "revoke_cert", certificate=cert)
+            log_service.create(
+                g.current_user,
+                "revoke_cert",
+                certificate=cert,
+                context={"reason": data.get("crl_reason"), "comments": data.get("comments")},
+            )
 
             if error_message:
                 return (
