@@ -1,3 +1,4 @@
+import json
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -77,6 +78,35 @@ def test_plugin_object_snapshot_leaves_out_sensitive_options():
     }
 
 
+def test_notification_diff_never_contains_the_slack_webhook():
+    from lemur.plugins.lemur_slack.plugin import SlackNotificationPlugin
+
+    def notification(webhook):
+        return SimpleNamespace(
+            label="slack-team",
+            plugin_name="slack-notification",
+            description="d",
+            options=[
+                {"name": "webhook", "value": webhook},
+                {"name": "username", "value": "lemur"},
+                {"name": "recipients", "value": "#certs"},
+            ],
+        )
+
+    with patch("lemur.plugins.utils.plugins.get", return_value=SlackNotificationPlugin()):
+        before = log_service.plugin_object_snapshot(
+            notification("https://hooks.slack.com/services/OLD-SECRET-SENTINEL")
+        )
+        after = log_service.plugin_object_snapshot(
+            notification("https://hooks.slack.com/services/NEW-SECRET-SENTINEL")
+        )
+    changes = log_service.diff(before, after)
+
+    assert "SECRET-SENTINEL" not in json.dumps([before, after, changes])
+    assert "options.webhook" not in before
+    assert changes == {}
+
+
 def test_plugin_options_snapshot_hides_values_for_unknown_plugins():
     options = [{"name": "token", "value": "secret-sentinel"}]
 
@@ -108,7 +138,8 @@ def test_create_logs_actor_request_target_and_changes():
     assert logged["request"] == {
         "method": "PUT",
         "path": "/api/1/certificates/7",
-        "client_ip": "203.0.113.9",
+        "forwarded_for": "203.0.113.9, 10.0.0.1",
+        "remote_addr": None,
         "user_agent": "curl/8",
     }
     assert logged["changes"] == {"owner": {"from": "a", "to": "b"}}

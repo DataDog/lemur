@@ -28,14 +28,18 @@ def _actor(user=None):
 
 
 def _request_details():
-    """How it was done: HTTP method, path and client address, when inside a request."""
+    """How it was done: HTTP method, path and client addresses, when inside a request.
+
+    X-Forwarded-For is logged as received, not interpreted: its first entry can be set by the
+    client, so picking one value as "the" client IP would be misleading.
+    """
     if not has_request_context():
         return {}
-    forwarded_for = request.headers.get("X-Forwarded-For", "")
     return {
         "method": request.method,
         "path": request.path,
-        "client_ip": forwarded_for.split(",")[0].strip() or request.remote_addr,
+        "forwarded_for": request.headers.get("X-Forwarded-For"),
+        "remote_addr": request.remote_addr,
         "user_agent": request.headers.get("User-Agent"),
     }
 
