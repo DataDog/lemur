@@ -117,6 +117,7 @@ def test_revoke_api_with_two_same_name_endpoints(client, source_plugin):
     """The revoke guard must not 500 when deployed endpoints share a name."""
     import json
     from unittest import mock
+    from lemur.certificates.views import CertificateRevoke, api as certificates_api
     from lemur.tests.plugins.source_plugin import TestSourcePlugin
 
     cert = CertificateFactory()
@@ -129,7 +130,7 @@ def test_revoke_api_with_two_same_name_endpoints(client, source_plugin):
         TestSourcePlugin, "get_endpoint_certificate_names", return_value=[cert.name], create=True
     ):
         response = client.put(
-            "/api/1/certificates/{0}/revoke".format(cert.id),
+            certificates_api.url_for(CertificateRevoke, certificate_id=cert.id),
             data=json.dumps({"comments": "attached", "crlReason": "unspecified"}),
             headers=VALID_ADMIN_HEADER_TOKEN,
         )
