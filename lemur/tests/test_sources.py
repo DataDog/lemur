@@ -186,37 +186,47 @@ def test_sync_endpoints(session):
 
 def _reported_endpoint(crt, name, dnsname, port=443):
     """
-    An endpoint as a source plugin reports it. sync_endpoints changes the dictionary,
-    so each sync needs a new one.
+    An endpoint as the COA source plugin reports it: the name is the Vault path and the
+    dnsname is the certificate CN. sync_endpoints changes the dictionary, so each sync
+    needs a new one.
     """
     return dict(
         name=name,
         dnsname=dnsname,
-        type="elbv2",
+        type="vault-managed",
         port=port,
         policy=dict(name="none", ciphers=[]),
-        primary_certificate=dict(name=crt.name, path="/fakecrt", registry_type="iam"),
+        primary_certificate=dict(name=crt.name, path=name, registry_type="vault"),
     )
 
 
-def test_sync_endpoints_keeps_one_row_for_each_source(session):
-    """Two sources report the same dnsname and port (CLOUDR-1927). Each one keeps its own row."""
+def _fake_plugin(get_endpoints):
+    """The COA plugin lives in another repository, so the tests use a stand-in."""
+    from unittest import mock
+
+    plugin = mock.Mock()
+    plugin.get_endpoints.side_effect = get_endpoints
+    return plugin
+
+
+def test_sync_endpoints_coa_keeps_one_row_for_each_source(session):
+    """Two COA sources (two data centers) report the same Vault path (CLOUDR-1927). Each keeps its own row."""
     from unittest import mock
     from lemur.endpoints.models import Endpoint
     from lemur.sources import service as source_service
     from lemur.tests.factories import SourceFactory, CertificateFactory
-    from lemur.plugins.lemur_aws.plugin import AWSSourcePlugin
 
-    source_service.plugins.register(AWSSourcePlugin)
-    source_a = SourceFactory(plugin_name="aws-source")
-    source_b = SourceFactory(plugin_name="aws-source")
+    source_a = SourceFactory(plugin_name="coa-source")
+    source_b = SourceFactory(plugin_name="coa-source")
     crt = CertificateFactory()
     session.commit()
 
     def get_endpoints(*args, **kwargs):
-        return [_reported_endpoint(crt, "/vault/path/dedupe-1", "dedupe1.example.com")]
+        return [_reported_endpoint(crt, "/kv/data/path/dedupe-1", "dedupe1.example.com")]
 
-    with mock.patch.object(AWSSourcePlugin, "get_endpoints", side_effect=get_endpoints):
+    with mock.patch.object(
+        source_service.plugins, "get", return_value=_fake_plugin(get_endpoints)
+    ):
         assert source_service.sync_endpoints(source_a)[:2] == (1, 0)
         assert source_service.sync_endpoints(source_b)[:2] == (1, 0)
         # A new sync of the first source updates its row. It makes no new row.
@@ -228,47 +238,73 @@ def test_sync_endpoints_keeps_one_row_for_each_source(session):
     assert all(row.primary_certificate.name == crt.name for row in rows)
 
 
-def test_sync_endpoints_keeps_one_row_for_each_name(session):
-    """One source reports the same dnsname and port with two names, for example two Vault paths."""
+def test_sync_endpoints_coa_keeps_one_row_for_each_name(session):
+    """One COA source reports the same certificate at two Vault paths."""
     from unittest import mock
     from lemur.endpoints.models import Endpoint
     from lemur.sources import service as source_service
     from lemur.tests.factories import SourceFactory, CertificateFactory
-    from lemur.plugins.lemur_aws.plugin import AWSSourcePlugin
 
-    source_service.plugins.register(AWSSourcePlugin)
-    source = SourceFactory(plugin_name="aws-source")
+    source = SourceFactory(plugin_name="coa-source")
     crt = CertificateFactory()
     session.commit()
 
     def get_endpoints(*args, **kwargs):
         return [
-            _reported_endpoint(crt, "/vault/path-a/dedupe-2", "dedupe2.example.com"),
-            _reported_endpoint(crt, "/vault/path-b/dedupe-2", "dedupe2.example.com"),
+            _reported_endpoint(crt, "/kv/data/path-a/dedupe-2", "dedupe2.example.com"),
+            _reported_endpoint(crt, "/kv/data/path-b/dedupe-2", "dedupe2.example.com"),
         ]
 
-    with mock.patch.object(AWSSourcePlugin, "get_endpoints", side_effect=get_endpoints):
+    with mock.patch.object(
+        source_service.plugins, "get", return_value=_fake_plugin(get_endpoints)
+    ):
         assert source_service.sync_endpoints(source)[:2] == (2, 0)
         assert source_service.sync_endpoints(source)[:2] == (0, 2)
 
     rows = Endpoint.query.filter(Endpoint.dnsname == "dedupe2.example.com").all()
     assert {row.name for row in rows} == {
-        "/vault/path-a/dedupe-2",
-        "/vault/path-b/dedupe-2",
+        "/kv/data/path-a/dedupe-2",
+        "/kv/data/path-b/dedupe-2",
     }
 
 
-def test_sync_endpoints_retry_uses_the_same_key(session):
+def test_sync_endpoints_other_sources_keep_the_dnsname_and_port_key(session):
+    """The new key is for COA only. Other plugins still find a row by dnsname and port."""
+    from unittest import mock
+    from lemur.endpoints.models import Endpoint
+    from lemur.sources import service as source_service
+    from lemur.tests.factories import SourceFactory, CertificateFactory
+
+    source_a = SourceFactory(plugin_name="aws-source")
+    source_b = SourceFactory(plugin_name="aws-source")
+    crt = CertificateFactory()
+    session.commit()
+
+    def get_endpoints(*args, **kwargs):
+        return [_reported_endpoint(crt, "lb-name", "dedupe3.elb.amazonaws.com")]
+
+    with mock.patch.object(
+        source_service.plugins, "get", return_value=_fake_plugin(get_endpoints)
+    ), mock.patch.object(
+        source_service.endpoint_service, "get_by_dedupe_key"
+    ) as dedupe_lookup:
+        assert source_service.sync_endpoints(source_a)[:2] == (1, 0)
+        assert source_service.sync_endpoints(source_b)[:2] == (0, 1)
+
+    dedupe_lookup.assert_not_called()
+    rows = Endpoint.query.filter(Endpoint.dnsname == "dedupe3.elb.amazonaws.com").all()
+    assert [row.source_id for row in rows] == [source_b.id]
+
+
+def test_sync_endpoints_coa_retry_uses_the_same_key(session):
     """After a lost database connection, the second search must use the same key."""
     from unittest import mock
     from sqlalchemy.exc import OperationalError
     from lemur.endpoints import service as endpoint_service
     from lemur.sources import service as source_service
     from lemur.tests.factories import SourceFactory, CertificateFactory
-    from lemur.plugins.lemur_aws.plugin import AWSSourcePlugin
 
-    source_service.plugins.register(AWSSourcePlugin)
-    source = SourceFactory(plugin_name="aws-source")
+    source = SourceFactory(plugin_name="coa-source")
     crt = CertificateFactory()
     session.commit()
 
@@ -276,12 +312,12 @@ def test_sync_endpoints_retry_uses_the_same_key(session):
     connection_lost.connection_invalidated = True
 
     def get_endpoints(*args, **kwargs):
-        return [_reported_endpoint(crt, "/vault/path/dedupe-3", "dedupe3.example.com")]
+        return [_reported_endpoint(crt, "/kv/data/path/dedupe-4", "dedupe4.example.com")]
 
     with mock.patch.object(
-        AWSSourcePlugin, "get_endpoints", side_effect=get_endpoints
+        source_service.plugins, "get", return_value=_fake_plugin(get_endpoints)
     ), mock.patch.object(
-        endpoint_service, "get_by_dedupe_key", side_effect=[connection_lost, {}]
+        endpoint_service, "get_by_dedupe_key", side_effect=[connection_lost, None]
     ) as lookup, mock.patch(
         "lemur.sources.service.database.rollback"
     ):
@@ -290,7 +326,7 @@ def test_sync_endpoints_retry_uses_the_same_key(session):
     assert (new, updated) == (1, 0)
     assert lookup.call_count == 2
     for call in lookup.call_args_list:
-        assert call.args == ("dedupe3.example.com", 443, [source], "/vault/path/dedupe-3")
+        assert call.args == ("dedupe4.example.com", 443, source, "/kv/data/path/dedupe-4")
 
 
 def test_get_by_dedupe_key(session):
@@ -305,38 +341,12 @@ def test_get_by_dedupe_key(session):
     session.commit()
 
     find = endpoint_service.get_by_dedupe_key
-    assert find("dk.example.com", 443, [source_a], "dk-name") == {source_a.id: endpoint}
+    assert find("dk.example.com", 443, source_a, "dk-name") == endpoint
     # Each part of the key is part of the match.
-    assert find("other.example.com", 443, [source_a], "dk-name") == {}
-    assert find("dk.example.com", 8443, [source_a], "dk-name") == {}
-    assert find("dk.example.com", 443, [source_b], "dk-name") == {}
-    assert find("dk.example.com", 443, [source_a], "other-name") == {}
-    assert find("dk.example.com", 443, [], "dk-name") == {}
-
-
-def test_get_by_dedupe_key_returns_one_row_for_each_source(session):
-    from lemur.endpoints import service as endpoint_service
-    from lemur.tests.factories import EndpointFactory, SourceFactory
-
-    iam = SourceFactory(plugin_name="aws-source")
-    acm = SourceFactory(plugin_name="aws-acm-source")
-    other = SourceFactory()
-    acm_row = EndpointFactory(name="lb", dnsname="m.example.com", port=443, source=acm)
-    session.commit()
-
-    find = endpoint_service.get_by_dedupe_key
-    # Only the ACM row exists.
-    assert find("m.example.com", 443, [iam, acm], "lb") == {acm.id: acm_row}
-    # A source that is not in the input does not match.
-    assert find("m.example.com", 443, [iam, other], "lb") == {}
-
-    # With an IAM row too, the result has both. The caller chooses.
-    iam_row = EndpointFactory(name="lb", dnsname="m.example.com", port=443, source=iam)
-    session.commit()
-    assert find("m.example.com", 443, [iam, acm], "lb") == {
-        iam.id: iam_row,
-        acm.id: acm_row,
-    }
+    assert find("other.example.com", 443, source_a, "dk-name") is None
+    assert find("dk.example.com", 8443, source_a, "dk-name") is None
+    assert find("dk.example.com", 443, source_b, "dk-name") is None
+    assert find("dk.example.com", 443, source_a, "other-name") is None
 
 
 def test_get_by_dedupe_key_keeps_the_lowest_id_for_a_duplicate(session):
@@ -351,35 +361,10 @@ def test_get_by_dedupe_key_keeps_the_lowest_id_for_a_duplicate(session):
     session.commit()
 
     with mock.patch.object(endpoint_service.current_app.logger, "warning") as warning:
-        rows = endpoint_service.get_by_dedupe_key("d.example.com", 443, [source], "dup")
+        row = endpoint_service.get_by_dedupe_key("d.example.com", 443, source, "dup")
 
-    assert rows == {source.id: first}
+    assert row == first
     assert warning.call_count == 1
-
-
-def test_acm_source_skips_an_endpoint_that_iam_owns(session):
-    from unittest import mock
-    from lemur.sources import service as source_service
-    from lemur.tests.factories import CertificateFactory, EndpointFactory, SourceFactory
-    from lemur.plugins.lemur_aws.plugin import ACMSourcePlugin
-    from lemur.endpoints.models import Endpoint
-
-    source_service.plugins.register(ACMSourcePlugin)
-    iam = SourceFactory(plugin_name="aws-source")
-    acm = SourceFactory(plugin_name="aws-acm-source")
-    EndpointFactory(name="/vault/path/lb", dnsname="own.example.com", port=443, source=iam)
-    crt = CertificateFactory()
-    session.commit()
-
-    with mock.patch.object(
-        ACMSourcePlugin,
-        "get_endpoints",
-        return_value=[_reported_endpoint(crt, "/vault/path/lb", "own.example.com")],
-    ):
-        assert source_service.sync_endpoints(acm)[:2] == (0, 0)
-
-    rows = Endpoint.query.filter(Endpoint.dnsname == "own.example.com").all()
-    assert [row.source_id for row in rows] == [iam.id]
 
 
 def test_is_attached_to_endpoint_with_the_same_name_in_two_sources(session):

@@ -92,19 +92,9 @@ def sync_endpoints(source):
         )
         return new, updated, updated_by_hash
 
-    # The ACM source also looks at the endpoints that an IAM source owns.
-    # This is one query for each sync, not for each endpoint.
-    lookup_sources = [source]
-    if source.plugin_name == "aws-acm-source":
-        lookup_sources = get_by_plugin_name("aws-source") + [source]
-
     for endpoint in endpoints:
         try:
-            # The key has the source and the name. Many sources can report the same
-            # dnsname and port, and each one must keep its own row (CLOUDR-1927).
-            rows = endpoint_service.get_by_dedupe_key(
-                endpoint["dnsname"], endpoint["port"], lookup_sources, endpoint["name"]
-            )
+            exists = find_existing_endpoint(source, endpoint)
         except OperationalError as e:
             # This is a workaround for handling sqlalchemy error "idle-in-transaction timeout", which is seen rarely
             # during the sync of sources with few thousands of resources. The DB interaction may need a rewrite to
@@ -113,20 +103,14 @@ def sync_endpoints(source):
                 # all the update, insert operations are committed individually. So this should be harmless/no-op
                 database.rollback()
                 # retry one more time
-                rows = endpoint_service.get_by_dedupe_key(
-                    endpoint["dnsname"], endpoint["port"], lookup_sources, endpoint["name"]
-                )
+                exists = find_existing_endpoint(source, endpoint)
             else:
                 raise e
 
-        if source.plugin_name == "aws-acm-source" and any(
-            row.source and row.source.plugin_name == "aws-source" for row in rows.values()
-        ):
+        if (source.plugin_name == "aws-acm-source" and exists and exists.source
+                and exists.source.plugin_name == "aws-source"):
             # Prefer IAM ownership: IAM rotates endpoints; ACM only inventories them.
             continue
-
-        # The row of the source that we sync. A row of another source is never updated.
-        exists = rows.get(source.id)
 
         if "primary_certificate" in endpoint:
             crt_name = endpoint["primary_certificate"]["name"]
@@ -212,6 +196,26 @@ def sync_endpoints(source):
             updated += 1
 
     return new, updated, updated_by_hash
+
+
+def find_existing_endpoint(source, endpoint):
+    """
+    Finds the row of an endpoint that a source reports, or None.
+
+    COA reports the same dnsname (the certificate CN) and port 443 for one Vault path
+    in every data center, with one source for each data center. A search by dnsname and
+    port puts all data centers in one row, so for COA the source and the name are part
+    of the key too (CLOUDR-1927). Other source plugins keep the dnsname and port search.
+
+    :param source: the Source object that is synced
+    :param endpoint: the endpoint dict that the source plugin reports
+    :return: the endpoint, or None
+    """
+    if source.plugin_name == "coa-source":
+        return endpoint_service.get_by_dedupe_key(
+            endpoint["dnsname"], endpoint["port"], source, endpoint["name"]
+        )
+    return endpoint_service.get_by_dnsname_and_port(endpoint["dnsname"], endpoint["port"])
 
 
 def get_cert_for_endpoint(source, endpoint, certificate_name):
@@ -547,16 +551,6 @@ def get_by_label(label):
     :return:
     """
     return database.get(Source, label, field="label")
-
-
-def get_by_plugin_name(plugin_name):
-    """
-    Retrieves all sources that use the given plugin.
-
-    :param plugin_name:
-    :return: a list of sources
-    """
-    return Source.query.filter(Source.plugin_name == plugin_name).order_by(Source.id).all()
 
 
 def get_all():
