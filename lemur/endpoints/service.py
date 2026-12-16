@@ -151,6 +151,43 @@ def get_by_dnsname_and_port(dnsname, port, source=None):
     )
 
 
+def get_by_dedupe_key(dnsname, port, source, name):
+    """
+    Retrieves the endpoint that a COA source sync uses to find an existing endpoint.
+    The key has four values: dnsname, port, source and name.
+
+    COA reports the same dnsname (the certificate CN) and port 443 for one Vault path
+    in every data center, with one source for each data center (CLOUDR-1927). The source
+    and the name keep these endpoints apart, so each data center has its own row.
+
+    If more than one row has the same four values (a duplicate), the function returns
+    the row with the lowest id and writes a warning.
+
+    :param dnsname: the dnsname that the source plugin reports
+    :param port: the port that the source plugin reports
+    :param source: the Source object that is synced
+    :param name: the name that the source plugin reports (for example a Vault path)
+    :return: the endpoint, or None if there is no match
+    """
+    rows = (
+        Endpoint.query.filter(Endpoint.dnsname == dnsname)
+        .filter(Endpoint.port == port)
+        .filter(Endpoint.source_id == source.id)
+        .filter(Endpoint.name == name)
+        .order_by(Endpoint.id)
+        .all()
+    )
+
+    if len(rows) > 1:
+        current_app.logger.warning(
+            "Duplicate endpoints for dnsname {0}, port {1}, source id {2} and name {3}: "
+            "using endpoint id {4}, ignoring endpoint ids {5}".format(
+                dnsname, port, source.id, name, rows[0].id, [row.id for row in rows[1:]]
+            )
+        )
+    return rows[0] if rows else None
+
+
 def get_by_source(source_label):
     """
     Retrieves all endpoints for a given source.

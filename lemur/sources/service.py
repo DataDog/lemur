@@ -94,9 +94,7 @@ def sync_endpoints(source):
 
     for endpoint in endpoints:
         try:
-            exists = endpoint_service.get_by_dnsname_and_port(
-                endpoint["dnsname"], endpoint["port"], source
-            )
+            exists = find_existing_endpoint(source, endpoint)
         except OperationalError as e:
             # This is a workaround for handling sqlalchemy error "idle-in-transaction timeout", which is seen rarely
             # during the sync of sources with few thousands of resources. The DB interaction may need a rewrite to
@@ -105,9 +103,7 @@ def sync_endpoints(source):
                 # all the update, insert operations are committed individually. So this should be harmless/no-op
                 database.rollback()
                 # retry one more time
-                exists = endpoint_service.get_by_dnsname_and_port(
-                    endpoint["dnsname"], endpoint["port"], source
-                )
+                exists = find_existing_endpoint(source, endpoint)
             else:
                 raise e
 
@@ -200,6 +196,27 @@ def sync_endpoints(source):
             updated += 1
 
     return new, updated, updated_by_hash
+
+
+def find_existing_endpoint(source, endpoint):
+    """
+    Finds the row of an endpoint that a source reports, or None.
+
+    COA reports the same dnsname (the certificate CN) and port 443 for one Vault path
+    in every data center, with one source for each data center. A search by dnsname and
+    port puts all data centers in one row, so for COA the source and the name are part
+    of the key too (CLOUDR-1927). Other source plugins keep the dnsname and port search,
+    limited to non-COA rows so they never pick up or abort on a COA row.
+
+    :param source: the Source object that is synced
+    :param endpoint: the endpoint dict that the source plugin reports
+    :return: the endpoint, or None
+    """
+    if source.plugin_name == "coa-source":
+        return endpoint_service.get_by_dedupe_key(
+            endpoint["dnsname"], endpoint["port"], source, endpoint["name"]
+        )
+    return endpoint_service.get_by_dnsname_and_port(endpoint["dnsname"], endpoint["port"], source)
 
 
 def get_cert_for_endpoint(source, endpoint, certificate_name):
