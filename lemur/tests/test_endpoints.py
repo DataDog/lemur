@@ -44,6 +44,43 @@ def test_get_by_name_and_source(client, source_plugin):
     assert endpoint == get_by_name_and_source(endpoint.name, endpoint.source.label)
 
 
+def test_get_by_dnsname_and_port(client, source_plugin):
+    from lemur.endpoints.service import get_by_dnsname_and_port
+
+    endpoint = EndpointFactory(dnsname="single.example.com", port=443)
+    assert get_by_dnsname_and_port("single.example.com", 443) == endpoint
+    assert get_by_dnsname_and_port("single.example.com", 8443) is None
+    assert get_by_dnsname_and_port("missing.example.com", 443) is None
+
+
+def test_get_by_dnsname_and_port_tolerates_several_rows(client, source_plugin):
+    """Rows written per source by a newer release must not abort an older sync."""
+    from unittest import mock
+    from lemur.endpoints import service as endpoint_service
+
+    first = EndpointFactory(dnsname="multi.example.com", port=443, source=SourceFactory())
+    EndpointFactory(dnsname="multi.example.com", port=443, source=SourceFactory())
+
+    with mock.patch.object(endpoint_service.current_app.logger, "warning") as warning:
+        assert endpoint_service.get_by_dnsname_and_port("multi.example.com", 443) == first
+    assert warning.call_count == 1
+
+
+def test_endpoint_name_and_path_longer_than_old_limits(session, source_plugin):
+    from lemur.endpoints.models import Endpoint
+
+    long_path = "/kv/data/" + "x" * 300 + "/leaf_DigiCert_ECCPRIME256V1"
+    endpoint = EndpointFactory(name=long_path, dnsname="d" * 300 + ".example.com")
+    endpoint.primary_certificate = CertificateFactory()
+    endpoint.set_certificate_path(endpoint.primary_certificate, long_path)
+    session.commit()
+
+    stored = Endpoint.query.get(endpoint.id)
+    assert stored.name == long_path
+    assert len(stored.dnsname) > 256
+    assert stored.certificates_assoc[0].path == long_path
+
+
 def test_get_all_pending_rotation(client, source_plugin):
     from lemur.endpoints.service import get_all_pending_rotation
 

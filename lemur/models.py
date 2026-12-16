@@ -16,8 +16,8 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     UniqueConstraint,
-    String,
     Boolean,
+    Text,
 )
 
 from lemur.database import db
@@ -219,7 +219,7 @@ class EndpointsCertificates(db.Model):
     id = Column(Integer, primary_key=True)
     certificate_id = Column(ForeignKey("certificates.id"))
     endpoint_id = Column(ForeignKey("endpoints.id"))
-    path = Column(String(256))
+    path = Column(Text)
     primary = Column("is_primary", Boolean, default=True)
     certificate = relationship("Certificate", back_populates="endpoints_assoc")
     endpoint = relationship("Endpoint", back_populates="certificates_assoc")

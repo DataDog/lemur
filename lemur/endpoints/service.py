@@ -108,15 +108,28 @@ def get_by_dnsname(dnsname):
 def get_by_dnsname_and_port(dnsname, port):
     """
     Retrieves and endpoint by it's dnsname and port.
+
+    More than one row can match, for example after a newer release stores one row per
+    source for the same dnsname and port. Then the row with the lowest id is returned and
+    a warning is logged, instead of raising MultipleResultsFound and aborting the sync.
+
     :param dnsname:
     :param port:
     :return:
     """
-    return (
+    rows = (
         Endpoint.query.filter(Endpoint.dnsname == dnsname)
         .filter(Endpoint.port == port)
-        .scalar()
+        .order_by(Endpoint.id)
+        .limit(2)
+        .all()
     )
+    if len(rows) > 1:
+        current_app.logger.warning(
+            "Multiple endpoints for dnsname %s and port %s, using endpoint id %s",
+            dnsname, port, rows[0].id,
+        )
+    return rows[0] if rows else None
 
 
 def get_by_source(source_label):

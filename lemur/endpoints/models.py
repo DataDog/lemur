@@ -9,7 +9,7 @@
 
 import arrow
 from sqlalchemy.orm import relationship
-from sqlalchemy import Column, Integer, String, Boolean, ForeignKey
+from sqlalchemy import Column, Integer, String, Boolean, ForeignKey, Text
 from sqlalchemy.ext.associationproxy import association_proxy
 from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.sql.expression import case
@@ -57,8 +57,8 @@ class Endpoint(db.Model):
     __tablename__ = "endpoints"
     id = Column(Integer, primary_key=True)
     owner = Column(String(128))
-    name = Column(String(128))
-    dnsname = Column(String(256))
+    name = Column(Text)
+    dnsname = Column(Text)
     aliases = relationship("EndpointDnsAlias", backref="endpoint")
     type = Column(String(128))
     active = Column(Boolean, default=True)
