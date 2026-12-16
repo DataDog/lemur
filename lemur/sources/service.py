@@ -95,7 +95,7 @@ def sync_endpoints(source):
     for endpoint in endpoints:
         try:
             exists = endpoint_service.get_by_dnsname_and_port(
-                endpoint["dnsname"], endpoint["port"]
+                endpoint["dnsname"], endpoint["port"], source
             )
         except OperationalError as e:
             # This is a workaround for handling sqlalchemy error "idle-in-transaction timeout", which is seen rarely
@@ -106,7 +106,7 @@ def sync_endpoints(source):
                 database.rollback()
                 # retry one more time
                 exists = endpoint_service.get_by_dnsname_and_port(
-                    endpoint["dnsname"], endpoint["port"]
+                    endpoint["dnsname"], endpoint["port"], source
                 )
             else:
                 raise e

@@ -53,17 +53,105 @@ def test_get_by_dnsname_and_port(client, source_plugin):
     assert get_by_dnsname_and_port("missing.example.com", 443) is None
 
 
-def test_get_by_dnsname_and_port_tolerates_several_rows(client, source_plugin):
-    """Rows written per source by a newer release must not abort an older sync."""
+def test_get_by_dnsname_and_port_coa_source_tolerates_several_coa_rows(client, source_plugin):
+    """COA rows written per source by a newer release must not abort an older COA sync."""
     from unittest import mock
     from lemur.endpoints import service as endpoint_service
 
-    first = EndpointFactory(dnsname="multi.example.com", port=443, source=SourceFactory())
-    EndpointFactory(dnsname="multi.example.com", port=443, source=SourceFactory())
+    coa_a = SourceFactory(plugin_name="coa-source")
+    coa_b = SourceFactory(plugin_name="coa-source")
+    first = EndpointFactory(dnsname="multi.example.com", port=443, source=coa_a)
+    EndpointFactory(dnsname="multi.example.com", port=443, source=coa_b)
 
     with mock.patch.object(endpoint_service.current_app.logger, "warning") as warning:
-        assert endpoint_service.get_by_dnsname_and_port("multi.example.com", 443) == first
+        assert endpoint_service.get_by_dnsname_and_port("multi.example.com", 443, coa_b) == first
     assert warning.call_count == 1
+
+
+def test_get_by_dnsname_and_port_other_plugins_still_raise_on_duplicates(client, source_plugin):
+    from sqlalchemy.orm.exc import MultipleResultsFound
+    from lemur.endpoints.service import get_by_dnsname_and_port
+
+    aws_a = SourceFactory(plugin_name="aws-source")
+    aws_b = SourceFactory(plugin_name="aws-source")
+    EndpointFactory(dnsname="lb-dup.example.com", port=443, source=aws_a)
+    EndpointFactory(dnsname="lb-dup.example.com", port=443, source=aws_b)
+
+    with pytest.raises(MultipleResultsFound):
+        get_by_dnsname_and_port("lb-dup.example.com", 443, aws_a)
+    with pytest.raises(MultipleResultsFound):
+        get_by_dnsname_and_port("lb-dup.example.com", 443)
+
+
+def test_get_by_dnsname_and_port_keeps_coa_and_other_rows_apart(client, source_plugin):
+    """A COA row and an ELB row on the same dnsname/port: each sync only sees its own kind."""
+    from lemur.endpoints.service import get_by_dnsname_and_port
+
+    coa = SourceFactory(plugin_name="coa-source")
+    aws = SourceFactory(plugin_name="aws-source")
+    coa_row = EndpointFactory(dnsname="shared.example.com", port=443, source=coa)
+    aws_row = EndpointFactory(dnsname="shared.example.com", port=443, source=aws)
+
+    assert get_by_dnsname_and_port("shared.example.com", 443, aws) == aws_row
+    assert get_by_dnsname_and_port("shared.example.com", 443, coa) == coa_row
+
+
+def test_is_attached_to_endpoint_uses_the_given_endpoint(client, source_plugin):
+    """Same-name endpoints in two sources: the endpoint the caller gives is the one checked."""
+    from unittest import mock
+    from lemur.certificates import service as certificate_service
+    from lemur.tests.plugins.source_plugin import TestSourcePlugin
+
+    endpoint_a = EndpointFactory(name="same-vault-path", source=SourceFactory())
+    endpoint_b = EndpointFactory(name="same-vault-path", source=SourceFactory())
+
+    with mock.patch.object(
+        TestSourcePlugin, "get_endpoint_certificate_names", return_value=["cert-a"], create=True
+    ) as names:
+        assert certificate_service.is_attached_to_endpoint("cert-a", "same-vault-path", endpoint=endpoint_b)
+        assert not certificate_service.is_attached_to_endpoint("other", "same-vault-path", endpoint=endpoint_a)
+    assert [call.args[0] for call in names.call_args_list] == [endpoint_b, endpoint_a]
+
+
+def test_revoke_api_with_two_same_name_endpoints(client, source_plugin):
+    """The revoke guard must not 500 when deployed endpoints share a name."""
+    import json
+    from unittest import mock
+    from lemur.tests.plugins.source_plugin import TestSourcePlugin
+
+    cert = CertificateFactory()
+    endpoint_a = EndpointFactory(name="revoke-same-path", source=SourceFactory())
+    endpoint_b = EndpointFactory(name="revoke-same-path", source=SourceFactory())
+    endpoint_a.primary_certificate = cert
+    endpoint_b.primary_certificate = cert
+
+    with mock.patch.object(
+        TestSourcePlugin, "get_endpoint_certificate_names", return_value=[cert.name], create=True
+    ):
+        response = client.put(
+            "/api/1/certificates/{0}/revoke".format(cert.id),
+            data=json.dumps({"comments": "attached", "crlReason": "unspecified"}),
+            headers=VALID_ADMIN_HEADER_TOKEN,
+        )
+    assert response.status_code == 403
+    assert "Endpoints are deployed" in response.json["message"]
+
+
+def test_validate_endpoint_from_source(client, source_plugin):
+    from sqlalchemy.orm.exc import MultipleResultsFound
+    from lemur.certificates.cli import validate_endpoint_from_source
+
+    source_a = SourceFactory()
+    source_b = SourceFactory()
+    EndpointFactory(name="cli-same-path", source=source_a)
+    endpoint_b = EndpointFactory(name="cli-same-path", source=source_b)
+
+    assert validate_endpoint_from_source("cli-same-path", source_b.label) == endpoint_b
+
+    # A same-source collision (same name twice in one source) is still refused.
+    EndpointFactory(name="cli-same-path", source=source_b, port=8443)
+    with pytest.raises(MultipleResultsFound):
+        validate_endpoint_from_source("cli-same-path", source_b.label)
 
 
 def test_endpoint_name_and_path_longer_than_old_limits(session, source_plugin):

@@ -12,7 +12,7 @@
 import arrow
 from flask import current_app
 
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlalchemy.orm import joinedload
 
 from lemur import database
@@ -28,6 +28,8 @@ from lemur.endpoints.models import (
 from lemur.sources.models import Source
 from lemur.extensions import metrics
 from lemur.logs import service as log_service
+
+COA_SOURCE_PLUGIN = "coa-source"
 
 
 def get_all():
@@ -105,31 +107,48 @@ def get_by_dnsname(dnsname):
     return database.get(Endpoint, dnsname, field="dnsname")
 
 
-def get_by_dnsname_and_port(dnsname, port):
+def get_by_dnsname_and_port(dnsname, port, source=None):
     """
     Retrieves and endpoint by it's dnsname and port.
 
-    More than one row can match, for example after a newer release stores one row per
-    source for the same dnsname and port. Then the row with the lowest id is returned and
-    a warning is logged, instead of raising MultipleResultsFound and aborting the sync.
+    Without `source`, this is the original lookup over all endpoints.
+
+    With `source`, the lookup is limited to rows of the same kind as the synced source.
+    A COA (`coa-source`) sync only sees COA rows. A newer release can store one COA row
+    per source for the same dnsname and port; then the row with the lowest id is returned
+    and a warning is logged, instead of raising MultipleResultsFound and aborting the sync.
+    Every other plugin never sees COA rows and keeps the original behavior, including
+    MultipleResultsFound for its own duplicate rows.
 
     :param dnsname:
     :param port:
+    :param source: the Source object being synced, if any
     :return:
     """
-    rows = (
-        Endpoint.query.filter(Endpoint.dnsname == dnsname)
-        .filter(Endpoint.port == port)
-        .order_by(Endpoint.id)
-        .limit(2)
-        .all()
-    )
-    if len(rows) > 1:
-        current_app.logger.warning(
-            "Multiple endpoints for dnsname %s and port %s, using endpoint id %s",
-            dnsname, port, rows[0].id,
+    query = Endpoint.query.filter(Endpoint.dnsname == dnsname).filter(Endpoint.port == port)
+    if source is None:
+        return query.scalar()
+
+    if source.plugin_name == COA_SOURCE_PLUGIN:
+        rows = (
+            query.join(Endpoint.source)
+            .filter(Source.plugin_name == COA_SOURCE_PLUGIN)
+            .order_by(Endpoint.id)
+            .limit(2)
+            .all()
         )
-    return rows[0] if rows else None
+        if len(rows) > 1:
+            current_app.logger.warning(
+                "Multiple COA endpoints for dnsname %s and port %s, using endpoint id %s",
+                dnsname, port, rows[0].id,
+            )
+        return rows[0] if rows else None
+
+    return (
+        query.outerjoin(Endpoint.source)
+        .filter(or_(Endpoint.source_id.is_(None), Source.plugin_name != COA_SOURCE_PLUGIN))
+        .scalar()
+    )
 
 
 def get_by_source(source_label):
