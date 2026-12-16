@@ -113,7 +113,7 @@ def test_is_attached_to_endpoint_uses_the_given_endpoint(client, source_plugin):
     assert [call.args[0] for call in names.call_args_list] == [endpoint_b, endpoint_a]
 
 
-def test_revoke_api_with_two_same_name_endpoints(client, source_plugin):
+def test_revoke_api_with_two_same_name_endpoints(client, session, source_plugin):
     """The revoke guard must not 500 when deployed endpoints share a name."""
     import json
     from unittest import mock
@@ -125,6 +125,7 @@ def test_revoke_api_with_two_same_name_endpoints(client, source_plugin):
     endpoint_b = EndpointFactory(name="revoke-same-path", source=SourceFactory())
     endpoint_a.primary_certificate = cert
     endpoint_b.primary_certificate = cert
+    session.commit()
 
     with mock.patch.object(
         TestSourcePlugin, "get_endpoint_certificate_names", return_value=[cert.name], create=True
