@@ -1,3 +1,11 @@
+.. warning::
+
+   **This repository is deprecated and archived as of December 18, 2026.**
+
+   Following the deprecation and archival of the upstream `Netflix/lemur <https://github.com/Netflix/lemur>`_ project in July 2026, this fork is no longer actively maintained and will not accept new issues, pull requests, or contributions. No further public releases or updates will be published here.
+
+   Existing content and release history will remain available and publicly accessible in read-only mode. If you rely on this repository and need to make changes, we recommend forking it.
+
 Lemur
 =====
 
